@@ -3,6 +3,22 @@ Igel - open source chess engine forked from GreKo 2018.01.
 (c) 2018-2026 Volodymyr Shcherbyna <volodymyr@shcherbyna.com> (Igel author)
 (c) 2002-2018 Vladimir Medvedev <vrm@bk.ru> (GreKo author)
 
+Igel 3.9.0
+-------------
+29.11.2026
+
+- tune 60 search parameters with spsa (400k games)
+- use universal network 820573bc for frc
+- cap history bonus
+- use best move node share in time management
+- add numa support and release new universal network 820573bc
+- speed up nnue and move ordering
+- speed up nnue and prefetch tt entries
+- release new standard network 5adc00b8
+- implement pawn history
+- implement threat history
+- implement static history
+
 Igel 3.8.0
 -------------
 18.10.2026
