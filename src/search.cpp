@@ -558,6 +558,8 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
         if (!rootNode && bestScore > MATED_IN_MAX) {
 
+            int lmrDepth = depth;
+
             if (quietMove) {
                 if (skipQuiets) {
                     bool tacticalMoveLeft = false;
@@ -583,12 +585,13 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                 if (depth <= m_fmpDepth[improving] && history.fmhistory < m_fmpHistoryLimit[improving])
                     continue;
 
-                auto futilityMargin = staticEval + 18 + 80 * depth;
+                const int lmrReduction = m_logLMRTable[std::min(depth, 63)][std::min(legalMoves + 1, 63)] - m_lmrScale - std::clamp((history.history + history.cmhistory + history.fmhistory) * 715 / 5000, -902, 902);
 
-                if (!inCheck
-                    && futilityMargin <= alpha
-                    && depth <= 8
-                    && history.history + history.cmhistory + history.fmhistory < m_fpHistoryLimit[improving])
+                lmrDepth = std::max(depth - lmrReduction / m_lmrScale, 0);
+
+                auto futilityMargin = staticEval + 18 + 80 * lmrDepth;
+
+                if (!inCheck && futilityMargin <= alpha && depth <= 8 && history.history + history.cmhistory + history.fmhistory < m_fpHistoryLimit[improving])
                     skipQuiets = true;
 
                 if (depth <= m_lmpDepth && quietsTried >= m_lmpPruningTable[improving][std::max(depth, 0)])
@@ -603,7 +606,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                 static const int SEENoisyMargin = -13;
 
                 seeMargin[0] = SEENoisyMargin * depth * depth;
-                seeMargin[1] = SEEQuietMargin * depth;
+                seeMargin[1] = SEEQuietMargin * lmrDepth;
 
                 const auto sortScore = mvlist[i].m_score;
                 const EVAL see = MoveEval::seeCached(mv, sortScore) ? MoveEval::cachedSee(sortScore) : MoveEval::SEE(this, mv);
