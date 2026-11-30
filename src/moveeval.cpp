@@ -93,7 +93,7 @@
             if (mv.Captured() && !mv.Promotion()) { // add SEE score for captures if it's negative (losing captures)
                 auto see = MoveEval::SEE(pSearch, mv);
                 if (see < 0)
-                    mvlist[j].m_score = s_SortBadCapture + see; // penalize bad captures, but still keep them above non-captures
+                    mvlist[j].m_score = s_SortBadCapture + see; // penalize bad captures below quiet moves
             }
         }
         else if (mv == killer0 || mv == killer1)

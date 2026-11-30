@@ -190,6 +190,31 @@ TEST(CaptureHistory, LeavesTheExchangeValueOfALosingCaptureIntact)
     EXPECT_EQ(MoveEval::SEE(search.get(), queen), MoveEval::cachedSee(after));
 }
 
+TEST(CaptureHistory, OrdersLosingCapturesBelowQuietMoves)
+{
+    auto search = searchAt(LOSING_CAPTURE);
+    const Move losing = moveOf(*search, "d1d5");
+    const Move quiet  = moveOf(*search, "d1d2");
+    const Move cutoff = moveOf(*search, "d1c1");
+
+    EXPECT_GT(sortScoreOf(*search, quiet), sortScoreOf(*search, losing));
+
+    // Even with negative quiet history, a losing capture stays below quiet moves.
+    MoveList quiets;
+    quiets.Add(quiet);
+    quiets.Add(cutoff);
+    const U64 threats = History::enemyAttacks(search->m_position);
+    History::LegalQuietMask legalQuiets;
+    legalQuiets.set(0);
+    legalQuiets.set(1);
+
+    for (int i = 0; i < 200; ++i)
+        History::updateHistory(search.get(), quiets, 2, 20, threats, legalQuiets);
+
+    EXPECT_LT(sortScoreOf(*search, quiet), 0);
+    EXPECT_GT(sortScoreOf(*search, quiet), sortScoreOf(*search, losing));
+}
+
 //
 //  However one-sided the evidence, an entry saturates instead of overflowing, and a winning
 //  capture never falls out of the band the search relies on to tell it from a losing one

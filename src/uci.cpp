@@ -32,7 +32,7 @@
 #include <iostream>
 #include <sstream>
 
-const std::string VERSION = "3.9.0";
+const std::string VERSION = "3.9.1";
 #if defined(PURE_HCE)
 const std::string PROGRAM_NAME = "Igel HCE";
 #else
