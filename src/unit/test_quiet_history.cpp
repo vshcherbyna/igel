@@ -22,6 +22,7 @@
 #include "../notation.h"
 #include "../moveeval.h"
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <memory>
 #include <set>
 
@@ -43,6 +44,23 @@ struct HistoryTestAccess {
     }
     static Search & worker(Search & s) { return s.m_threadParams[0]; }
     static bool pointerCleared(Search & s) { return !s.m_quietHistoryStack[0]; }
+    static void seedMoveStack(Search & s, Move atPly0, Move atPly1) {
+        s.m_moveStack[0] = atPly0;
+        s.m_pieceStack[0] = atPly0.Piece();
+        s.m_moveStack[1] = atPly1;
+        s.m_pieceStack[1] = atPly1.Piece();
+    }
+    static int16_t & counterPlane(Search & s, Move previous, Move m) {
+        return s.m_followTable[0][previous.Piece()][previous.To()][m.Piece()][m.To()];
+    }
+    static int16_t & followPlane(Search & s, Move twoBack, Move m) {
+        return s.m_followTable[1][twoBack.Piece()][twoBack.To()][m.Piece()][m.To()];
+    }
+    static size_t writtenContinuations(const Search & s) {
+        const int16_t * first = &s.m_followTable[0][0][0][0][0];
+        const size_t size = sizeof(s.m_followTable) / sizeof(int16_t);
+        return size - static_cast<size_t>(std::count(first, first + size, int16_t(0)));
+    }
 };
 
 namespace {
@@ -296,4 +314,71 @@ TEST(QuietHistory, PawnHistoryTellsApartEveryFirstPawnMove) {
     EXPECT_EQ(pawnMoves, 16);
     // The low key bits alone put 1.a4, 1.c4 and 1.d4 into one bucket
     EXPECT_EQ(buckets.size(), 16u);
+}
+
+TEST(QuietHistory, ResearchThatBeatsAlphaTrainsContinuationsLikeACutoff) {
+    const Move first(E2, E4, PW), second(E7, E5, PB), m(G1, F3, NW);
+
+    auto research = historySearch();
+    HistoryTestAccess::seedMoveStack(*research, first, second);
+    History::updateContinuationHistory(research.get(), m, 2, 4, true);
+
+    auto cutoff = historySearch();
+    HistoryTestAccess::seedMoveStack(*cutoff, first, second);
+    MoveList moves;
+    moves.Add(m);
+    History::updateHistory(cutoff.get(), moves, 2, 4, History::enemyAttacks(cutoff->m_position), allLegalQuiets());
+
+    EXPECT_EQ(HistoryTestAccess::counterPlane(*research, second, m), 960);
+    EXPECT_EQ(HistoryTestAccess::counterPlane(*research, second, m), HistoryTestAccess::counterPlane(*cutoff, second, m));
+    EXPECT_EQ(HistoryTestAccess::followPlane(*research, first, m), HistoryTestAccess::followPlane(*cutoff, first, m));
+    EXPECT_EQ(HistoryTestAccess::writtenContinuations(*research), 2u);
+
+    // LMR, pruning and ordering read the new values; the main and pawn histories stay untouched
+    History::HistoryHeuristics hh;
+    History::fetchHistory(research.get(), m, 2, hh, History::enemyAttacks(research->m_position));
+    EXPECT_EQ(hh.history, 0);
+    EXPECT_EQ(hh.cmhistory, 960);
+    EXPECT_EQ(hh.fmhistory, 960);
+    EXPECT_EQ(HistoryTestAccess::pawn(*research, m), 0);
+}
+
+TEST(QuietHistory, ResearchThatFailsLowTrainsContinuationsLikeAQuietThatDidNotCut) {
+    const Move first(E2, E4, PW), second(E7, E5, PB), m(G1, F3, NW), best(B1, C3, NW);
+
+    auto research = historySearch();
+    HistoryTestAccess::seedMoveStack(*research, first, second);
+    History::updateContinuationHistory(research.get(), m, 2, 4, false);
+
+    auto cutoff = historySearch();
+    HistoryTestAccess::seedMoveStack(*cutoff, first, second);
+    MoveList moves;
+    moves.Add(m);
+    moves.Add(best);
+    History::updateHistory(cutoff.get(), moves, 2, 4, History::enemyAttacks(cutoff->m_position), allLegalQuiets());
+
+    EXPECT_EQ(HistoryTestAccess::counterPlane(*research, second, m), -704);
+    EXPECT_EQ(HistoryTestAccess::counterPlane(*research, second, m), HistoryTestAccess::counterPlane(*cutoff, second, m));
+    EXPECT_EQ(HistoryTestAccess::followPlane(*research, first, m), HistoryTestAccess::followPlane(*cutoff, first, m));
+    EXPECT_EQ(HistoryTestAccess::writtenContinuations(*research), 2u);
+    EXPECT_EQ(HistoryTestAccess::quiet(*research, m), 0);
+}
+
+TEST(QuietHistory, ResearchUpdateWritesOnlyContinuationsThatExist) {
+    const Move first(E2, E4, PW), second(E7, E5, PB), m(G1, F3, NW);
+    auto s = historySearch();
+    HistoryTestAccess::seedMoveStack(*s, first, second);
+
+    History::updateContinuationHistory(s.get(), m, 0, 4, true); // the root has no previous move
+    EXPECT_EQ(HistoryTestAccess::writtenContinuations(*s), 0u);
+
+    History::updateContinuationHistory(s.get(), m, 1, 4, true); // one move back, none two moves back
+    EXPECT_EQ(HistoryTestAccess::writtenContinuations(*s), 1u);
+    EXPECT_EQ(HistoryTestAccess::counterPlane(*s, first, m), 960);
+
+    s->clearStacks();
+    HistoryTestAccess::seedMoveStack(*s, first, Move{}); // a null move just before
+    History::updateContinuationHistory(s.get(), m, 2, 4, true);
+    EXPECT_EQ(HistoryTestAccess::writtenContinuations(*s), 1u);
+    EXPECT_EQ(HistoryTestAccess::followPlane(*s, first, m), 960);
 }

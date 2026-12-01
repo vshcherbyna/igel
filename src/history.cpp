@@ -154,6 +154,33 @@
         update(pSearch->m_captureHistory[best.Piece()][best.To()][best.Captured()], bonus);
 }
 
+/*static */void History::updateContinuationHistory(Search * pSearch, Move mv, int ply, int depth, bool beatAlpha)
+{
+    assert(ply < MAX_PLY);
+
+    if (ply < 1)
+        return;
+
+    auto update = [](int16_t & entry, int delta) {
+        entry = static_cast<int16_t>(entry + s_historyMultiplier * delta - entry * abs(delta) / s_historyDivisor);
+    };
+
+    const int delta = beatAlpha ? historyBonus(depth) : -historyMalus(depth);
+    auto piece = mv.Piece();
+    auto to = mv.To();
+
+    auto counterMove = pSearch->m_moveStack[ply - 1];
+    if (counterMove)
+        update(pSearch->m_followTable[0][pSearch->m_pieceStack[ply - 1]][counterMove.To()][piece][to], delta);
+
+    if (ply < 2)
+        return;
+
+    auto followMove = pSearch->m_moveStack[ply - 2];
+    if (followMove)
+        update(pSearch->m_followTable[1][pSearch->m_pieceStack[ply - 2]][followMove.To()][piece][to], delta);
+}
+
 /*static */void History::setKillerMove(Search * pSearch, Move mv, int ply)
 {
     if (ply >= 1 && pSearch->m_moveStack[ply - 1])

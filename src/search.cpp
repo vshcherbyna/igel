@@ -733,8 +733,16 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                             --newDepth;
                     }
 
-                    if (newDepth > reducedDepth)
+                    if (newDepth > reducedDepth) {
                         e = -abSearch(-alpha - 1, -alpha, newDepth, ply + 1, false, false, !cutNode);
+
+                        //
+                        // Let the full-depth verdict on a reduced quiet train its continuation histories
+                        //
+
+                        if (quietMove && !(m_flags & SEARCH_TERMINATED))
+                            History::updateContinuationHistory(this, mv, ply, depth, e > alpha);
+                    }
                 }
             }
             else if (!onPV || legalMoves > 1)

@@ -49,6 +49,7 @@ public:
     static void updateStaticHistory(Search * pSearch, int ply);
     HOT_FUNCTION static void updateHistory(Search * pSearch, const MoveList & quetMoves, int ply, int depth, U64 threats, const LegalQuietMask & legalQuiets);
     HOT_FUNCTION static void updateCaptureHistory(Search * pSearch, const Move * noisyMoves, size_t noisyTried, Move best, int depth);
+    HOT_FUNCTION static void updateContinuationHistory(Search * pSearch, Move mv, int ply, int depth, bool beatAlpha);
     static void setKillerMove(Search * pSearch, Move mv, int ply);
     HOT_FUNCTION static void fetchHistory(Search * pSearch, Move mv, int ply, HistoryHeuristics & hh, U64 threats);
 
