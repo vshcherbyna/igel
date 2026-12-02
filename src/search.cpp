@@ -227,6 +227,8 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     m_pvSize[ply]  = 0;
     m_selDepth     = std::max(ply, m_selDepth);
 
+    const auto onPV = (beta - alpha > 1);
+
     if (!rootNode) {
 
         if (checkLimits())
@@ -234,6 +236,13 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
         if ((ply > MAX_PLY - 2) || isDraw())
             return ((ply > MAX_PLY - 2) && !m_position.InCheck()) ? m_evaluator->evaluate(m_position) : DRAW_SCORE;
+
+        if (!skipMove && alpha < DRAW_SCORE && m_position.canDrawByRepetition()) {
+            alpha = DRAW_SCORE;
+
+            if (alpha >= beta)
+                return alpha;
+        }
 
         //
         // mate distance pruning
@@ -254,7 +263,6 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     TEntry hEntry{};
 
     EVAL ttScore = 0;
-    auto onPV    = (beta - alpha > 1);
     auto ttHit   = ProbeHash(hEntry, hash);
 
     if (ttHit) {
@@ -815,6 +823,15 @@ EVAL Search::qSearch(EVAL alpha, EVAL beta, int ply, int depth, bool isNull/* = 
     if ((ply > MAX_PLY - 2) || isDraw())
         return ((ply > MAX_PLY - 2) && !m_position.InCheck()) ? m_evaluator->evaluate(m_position) : DRAW_SCORE;
 
+    const auto onPV = (beta - alpha > 1);
+
+    if (alpha < DRAW_SCORE && m_position.canDrawByRepetition()) {
+        alpha = DRAW_SCORE;
+
+        if (alpha >= beta)
+            return alpha;
+    }
+
     Move hashMove{};
     TEntry hEntry{};
     EVAL ttScore;
@@ -827,8 +844,6 @@ EVAL Search::qSearch(EVAL alpha, EVAL beta, int ply, int depth, bool isNull/* = 
         ttScore = scoreFromTT(hEntry.score, ply);
 
         if (isValidScore(ttScore) && hEntry.depth >= tteDepth) {
-            auto onPV = (beta - alpha > 1);
-
             if (!onPV && (m_position.Fifty() < 90) && (hEntry.type == HASH_EXACT
                 || (hEntry.type == HASH_BETA && ttScore >= beta)
                 || (hEntry.type == HASH_ALPHA && ttScore <= alpha)))

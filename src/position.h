@@ -197,6 +197,7 @@ public:
     void   Print() const;
     int    Repetitions() const;
     bool   isDrawByRepetition() const;
+    bool   canDrawByRepetition() const;
     bool   isInsufficientMaterial() const;
     void   setSearchRoot() { m_searchRoot = m_undoSize; }
     bool   SetFEN(const std::string& fen);

@@ -23,6 +23,7 @@
 #include "utils.h"
 #include "nnue.h"
 
+#include <algorithm>
 #include <memory>
 
 const Move MOVE_O_O[2]   = { Move(E1, G1, KW), Move(E8, G8, KB) };
@@ -34,6 +35,13 @@ U64 Position::s_hash[64][14];
 U64 Position::s_hashSide[2];
 U64 Position::s_hashCastlings[256];
 U64 Position::s_hashEP[256];
+
+static constexpr int CuckooBits = 13;
+static U64  s_cuckooKeys[1 << CuckooBits];
+static Move s_cuckooMoves[1 << CuckooBits];
+
+static inline int cuckooSlot1(U64 key) { return static_cast<int>(key >> (64 - CuckooBits)); }
+static inline int cuckooSlot2(U64 key) { return static_cast<int>((key >> (64 - 2 * CuckooBits)) & ((1 << CuckooBits) - 1)); }
 
 const int Position::s_matIndexDelta[14] = { 0, 0, 0, 0, 3, 3, 3, 3, 5, 5, 10, 10, 0, 0 };
 bool Position::CanCastle(COLOR side, U8 flank) const
@@ -228,6 +236,44 @@ void Position::InitHashNumbers()
         s_hashCastlings[i] = Rand64();
         s_hashEP[i] = Rand64();
     }
+
+    std::fill_n(s_cuckooKeys, 1 << CuckooBits, U64{});
+    std::fill_n(s_cuckooMoves, 1 << CuckooBits, Move{});
+
+    const U64 sideKey = s_hashSide[WHITE] ^ s_hashSide[BLACK];
+    [[maybe_unused]] int reversibleMoves = 0;
+
+    for (PIECE piece = NW; piece <= KB; ++piece) {
+        for (FLD from = 0; from < 64; ++from) {
+            for (FLD to = from + 1; to < 64; ++to) {
+
+                if (!(Attacks(from, 0, piece) & BB_SINGLE[to]))
+                    continue;
+
+                Move move(from, to, piece);
+                U64  key  = s_hash[from][piece] ^ s_hash[to][piece] ^ sideKey;
+                int  slot = cuckooSlot1(key);
+
+                //
+                //  a move that takes an occupied slot pushes the one there to its other slot
+                //
+
+                while (true) {
+                    std::swap(s_cuckooKeys[slot], key);
+                    std::swap(s_cuckooMoves[slot], move);
+
+                    if (!move)
+                        break;
+
+                    slot = (slot == cuckooSlot1(key)) ? cuckooSlot2(key) : cuckooSlot1(key);
+                }
+
+                ++reversibleMoves;
+            }
+        }
+    }
+
+    assert(reversibleMoves == 3668);
 }
 
 bool Position::IsAttacked(FLD f, COLOR side) const
@@ -957,6 +1003,82 @@ bool Position::isDrawByRepetition() const
 
         if (mv.Piece() <= PB)
             break;
+    }
+
+    return false;
+}
+
+bool Position::canDrawByRepetition() const {
+
+    //
+    //  The side to move can draw when one of its reversible moves leads back to a position that isDrawByRepetition would score as a draw
+    //
+
+    const int end = std::min(m_fifty, m_undoSize);
+
+    if (end < 3)
+        return false;
+
+    if (!m_undos[m_undoSize - 1].m_mv)
+        return false;
+
+    const U64 hash0   = Hash();
+    const U64 sideKey = s_hashSide[WHITE] ^ s_hashSide[BLACK];
+
+    //
+    //  The keys of the opponent's moves cancel out once the opponent's pieces stand where they stood the
+    //  given number of plies back, and only then can a single move of ours lead back to that position
+    //
+
+    U64 opponentMoves = hash0 ^ m_undos[m_undoSize - 1].m_hash ^ sideKey;
+
+    for (int distance = 3; distance <= end; distance += 2) {
+
+        const Undo & later   = m_undos[m_undoSize - distance + 1];
+        const Undo & earlier = m_undos[m_undoSize - distance];
+
+        if (!later.m_mv || !earlier.m_mv)
+            return false;
+
+        opponentMoves ^= later.m_hash ^ earlier.m_hash ^ sideKey;
+
+        if (opponentMoves)
+            continue;
+
+        const U64 moveKey = hash0 ^ earlier.m_hash;
+        int       slot    = cuckooSlot1(moveKey);
+
+        if (s_cuckooKeys[slot] != moveKey) {
+            slot = cuckooSlot2(moveKey);
+
+            if (s_cuckooKeys[slot] != moveKey)
+                continue;
+        }
+
+        const Move move = s_cuckooMoves[slot];
+
+        if (BB_BETWEEN[move.From()][move.To()] & BitsAll())
+            continue;
+
+        const int earlierIndex = m_undoSize - distance;
+
+        if (earlierIndex > m_searchRoot)
+            return true;
+
+        //
+        //  A position from the root or before it draws only on its third occurrence
+        //
+
+        for (int i = earlierIndex - 1; i >= 0; --i) {
+
+            if (m_undos[i].m_hash == earlier.m_hash)
+                return true;
+
+            auto mv = m_undos[i].m_mv;
+
+            if (mv == 0 || mv.Captured() || mv.Piece() <= PB)
+                break;
+        }
     }
 
     return false;
