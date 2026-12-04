@@ -54,7 +54,15 @@ const EVAL VAL_K = 20000;
 class Transformer
 {
 public:
-    Transformer(std::istream & s);
+    Transformer() = default;
+    ~Transformer();
+
+    Transformer(const Transformer &) = delete;
+    Transformer & operator=(const Transformer &) = delete;
+
+    static std::shared_ptr<Transformer> read(std::istream & s);
+    static std::shared_ptr<Transformer> copy(const Transformer & source);
+    static std::shared_ptr<Transformer> view(const char * data, std::size_t size);
 
 public:
     std::int32_t transform(Position & pos, std::uint8_t * outBuffer, const std::size_t bucket);
@@ -69,33 +77,38 @@ public:
     static constexpr std::uint32_t HalfKaHashValue = 0x7f234cb8u;
     static constexpr std::uint32_t ThreatHeader    = (((THREAT_HASH_VALUE << 1) | (THREAT_HASH_VALUE >> 31)) ^ HalfKaHashValue) ^ (HalfDimensions * 2);
 
+    // a transformer with threats in a net file: hash, biases, threat weights, weights, threat psqts and psqts
+    static constexpr std::size_t FileBytes = sizeof(std::uint32_t) + HalfDimensions * sizeof(int16_t) + std::size_t(ThreatDimensions) * HalfDimensions
+                                           + std::size_t(InputDimensions) * HalfDimensions * sizeof(int16_t) + std::size_t(ThreatDimensions + InputDimensions) * PSQT_BUCKETS * sizeof(int32_t);
+
 public:
-    alignas(CACHE_LINE) int16_t biases[HalfDimensions];
-    alignas(CACHE_LINE) int16_t weights[HalfDimensions * InputDimensions];
-    alignas(CACHE_LINE) int32_t psqts[InputDimensions  * PSQT_BUCKETS];
-
-    static constexpr int ThreatPsqtOffset = HalfDimensions;
-    static constexpr int ThreatStride     = (HalfDimensions + PSQT_BUCKETS * int(sizeof(int32_t)) + CACHE_LINE - 1) / CACHE_LINE * CACHE_LINE;
-
-    alignas(CACHE_LINE) int8_t threatBlock[std::size_t(ThreatDimensions) * ThreatStride];
+    const int16_t * biases  = nullptr;
+    const int16_t * weights = nullptr;
+    const int32_t * psqts   = nullptr;
 
     const int8_t * threatWeights(std::size_t index) const {
-        return &threatBlock[index * ThreatStride];
+        return m_threatWeights + index * m_threatStride;
     }
 
     const int32_t * threatPsqts(std::size_t index) const {
-        return reinterpret_cast<const int32_t*>(&threatBlock[index * ThreatStride + ThreatPsqtOffset]);
+        return reinterpret_cast<const int32_t*>(m_threatPsqts + index * m_threatPsqtStride);
     }
+
+    bool readsInPlace() const {
+        return !m_storage;
+    }
+
+private:
+    struct Storage;
+
+    void attach(Storage * storage);
+
+    const int8_t * m_threatWeights    = nullptr;
+    const int8_t * m_threatPsqts      = nullptr;
+    std::size_t    m_threatStride     = 0;
+    std::size_t    m_threatPsqtStride = 0;
+    Storage *      m_storage          = nullptr;
 };
-
-struct TransformerDeleter {
-    void operator()(Transformer * t) const noexcept;
-};
-
-using TransformerPtr = std::unique_ptr<Transformer, TransformerDeleter>;
-
-TransformerPtr makeTransformer(std::istream & s);
-TransformerPtr makeTransformer(const Transformer & source);
 
 template <std::int32_t WeightScaleBits, std::int32_t InputDimensions> class ClippedReLU {
 

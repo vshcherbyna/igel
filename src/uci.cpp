@@ -29,10 +29,12 @@
 #include "fathom/tbprobe.h"
 #endif
 
+#include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <sstream>
 
-const std::string VERSION = "3.9.1";
+const std::string VERSION = "3.9.2";
 #if defined(PURE_HCE)
 const std::string PROGRAM_NAME = "Igel HCE";
 #else
@@ -246,7 +248,7 @@ int Uci::onBench(const char * depth, const char * evalFile)
     m_searcher.m_principalSearcher = true;
 
     uint64_t sumNodes = 0;
-    auto start = GetProcTime();
+    std::chrono::microseconds searchTime(0);
     commandParams p = { "go", "depth", depth };
 
     for (auto i = 0; strcmp(benchmarkPositions[i], ""); i++) {
@@ -258,15 +260,24 @@ int Uci::onBench(const char * depth, const char * evalFile)
             abort();
         }
 
+        const auto t0 = std::chrono::steady_clock::now();
         sumNodes += m_searcher.startSearch(time, 1, false, true);
+        searchTime += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0);
+
         onUciNewGame();
     }
 
     g_uci_chess960 = prev_chess960;
 
-    std::cout << "Time  : " << (GetProcTime() - start) << std::endl;
+    //
+    //  Only the searches are timed: OpenBench sets its clock from this rate, and clearing the tables between positions is no search
+    //
+
+    const uint64_t us = std::max<uint64_t>(searchTime.count(), 1);
+
+    std::cout << "Time  : " << us / 1000 << std::endl;
     std::cout << "Nodes : " << sumNodes << std::endl;
-    std::cout << "NPS   : " << static_cast<int>(sumNodes / ((GetProcTime() - start) / 1000.0)) << std::endl;
+    std::cout << "NPS   : " << sumNodes * 1000000 / us << std::endl;
 
     return 0; // ci pipelines expect retval 0 for success
 }
