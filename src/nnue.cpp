@@ -26,6 +26,8 @@
 #include <algorithm>
 #include <new>
 #include <cstdlib>
+#include <cstdint>
+#include <cstring>
 #include <streambuf>
 #include <fstream>
 #include <iostream>
@@ -44,18 +46,46 @@
 #if !defined(PURE_HCE)
 #include "incbin/incbin.h"
 
-#if !defined(_MSC_VER)
+#if defined(__ELF__) && defined(__x86_64__)
+
+#define EMBEDDED_NET_IN_PLACE
+
+__asm__(".pushsection .rodata\n"
+        ".balign 64\n"
+        ".skip 28\n"
+        ".global gEmbeddedNNUEData\n"
+        ".type gEmbeddedNNUEData, @object\n"
+        "gEmbeddedNNUEData:\n"
+        ".incbin \"" EVALFILE "\"\n"
+        ".global gEmbeddedNNUEEnd\n"
+        ".type gEmbeddedNNUEEnd, @object\n"
+        "gEmbeddedNNUEEnd:\n"
+        ".byte 1\n"
+        ".balign 4\n"
+        ".global gEmbeddedNNUESize\n"
+        ".type gEmbeddedNNUESize, @object\n"
+        "gEmbeddedNNUESize:\n"
+        ".int gEmbeddedNNUEEnd - gEmbeddedNNUEData\n"
+        ".popsection\n");
+
+extern "C" const unsigned char gEmbeddedNNUEData[];
+extern "C" const unsigned int  gEmbeddedNNUESize;
+
+#elif !defined(_MSC_VER)
 INCBIN(EmbeddedNNUE, EVALFILE);
-#endif // _MSC_VER
+#endif
 
 //
 //  The net that threads read: one copy, or one for each NUMA node when threads are bound to nodes
 //
 
 struct NetCopy {
-    TransformerPtr transformer;
-    std::unique_ptr<LayeredNetwork> networks[LAYERED_NETWORKS];
+    std::shared_ptr<Transformer> transformer;
+    std::shared_ptr<LayeredNetwork> networks[LAYERED_NETWORKS];
 };
+
+// the net as loaded, which threads read directly unless they are bound to several nodes
+static NetCopy s_loaded;
 
 static std::vector<NetCopy> s_nets(1);
 
@@ -114,19 +144,18 @@ EVAL Evaluator::evaluate(Position & pos) {
 #else
     const unsigned int nodes = Numa::boundNodes();
 
-    if (rebuild || nodes == 1)
-        s_nets.resize(1);
-
-    if (s_nets.size() != nodes) {
+    if (nodes == 1)
+        s_nets.assign(1, s_loaded);
+    else if (rebuild || s_nets.size() != nodes) {
         std::vector<NetCopy> copies(nodes);
 
         // some unit tests set threads without a net, then there is nothing to copy
-        for (unsigned int node = 0; s_nets[0].transformer && node < nodes; ++node) {
+        for (unsigned int node = 0; s_loaded.transformer && node < nodes; ++node) {
             Numa::runOnNode(node, [&copies, node]() {
-                copies[node].transformer = makeTransformer(*s_nets[0].transformer);
+                copies[node].transformer = Transformer::copy(*s_loaded.transformer);
 
                 for (int i = 0; i < LAYERED_NETWORKS; ++i)
-                    copies[node].networks[i].reset(new LayeredNetwork(*s_nets[0].networks[i]));
+                    copies[node].networks[i].reset(new LayeredNetwork(*s_loaded.networks[i]));
             });
 
             if (!copies[node].transformer) {
@@ -136,6 +165,10 @@ EVAL Evaluator::evaluate(Position & pos) {
         }
 
         s_nets = std::move(copies);
+
+        // a private net is not kept beside its copies, the one of the first node takes its place
+        if (s_loaded.transformer && !s_loaded.transformer->readsInPlace())
+            s_loaded = s_nets[0];
     }
 
     useNet();
@@ -154,38 +187,36 @@ EVAL Evaluator::evaluate(Position & pos) {
 }
 
 #if !defined(PURE_HCE)
-bool Evaluator::initEval()
-{
-#if !defined(_MSC_VER)
-    class MemoryBuffer : public std::basic_streambuf<char> {
-        public: MemoryBuffer(char* p, size_t n) { setg(p, p, p + n); setp(p, p + n); }
-    };
 
-    MemoryBuffer buffer(const_cast<char*>(reinterpret_cast<const char*>(gEmbeddedNNUEData)), size_t(gEmbeddedNNUESize));
-    std::istream stream(&buffer);
-#else
-    std::ifstream stream("network_file", std::ios::binary);
-#endif
+//
+//  Load a net from a stream
+//
 
-    return initEval(stream);
-}
+static bool loadNet(std::istream & stream, const char * data, std::size_t size) {
 
-/*static */bool Evaluator::initEval(std::istream & stream) {
-
-    std::uint32_t version, size, hash_value;
+    std::uint32_t version, archSize, hash_value;
     stream.read(reinterpret_cast<char*>(&version), sizeof(version));
     stream.read(reinterpret_cast<char*>(&hash_value), sizeof(hash_value));
-    stream.read(reinterpret_cast<char*>(&size), sizeof(size));
+    stream.read(reinterpret_cast<char*>(&archSize), sizeof(archSize));
 
-    if (!stream || size > 1024)
+    if (!stream || archSize > 1024)
         return false;
 
     std::string architecture;
-    architecture.resize(size);
-    stream.read(&(architecture)[0], size);
+    architecture.resize(archSize);
+    stream.read(&(architecture)[0], archSize);
+
+    const std::size_t offset = 3 * sizeof(std::uint32_t) + archSize;
 
     NetCopy net;
-    net.transformer = makeTransformer(stream);
+
+    if (data && size > offset)
+        net.transformer = Transformer::view(data + offset, size - offset);
+
+    if (net.transformer)
+        stream.ignore(Transformer::FileBytes);
+    else
+        net.transformer = Transformer::read(stream);
 
     if (!net.transformer)
         return false;
@@ -195,13 +226,40 @@ bool Evaluator::initEval()
         net.networks[i].reset(new LayeredNetwork(stream));
     }
 
-    s_nets.clear();
-    s_nets.push_back(std::move(net));
-    replicateNet(false);
+    s_loaded = std::move(net);
+    Evaluator::replicateNet(true);
 
     ++s_networkGeneration;
 
     return stream.good() && stream.peek() == std::ios::traits_type::eof();
+}
+
+bool Evaluator::initEval() {
+#if !defined(_MSC_VER)
+    class MemoryBuffer : public std::basic_streambuf<char> {
+        public: MemoryBuffer(char* p, size_t n) { setg(p, p, p + n); setp(p, p + n); }
+    };
+
+    const auto data = reinterpret_cast<const char*>(gEmbeddedNNUEData);
+    const auto size = std::size_t(gEmbeddedNNUESize);
+
+    MemoryBuffer buffer(const_cast<char*>(data), size);
+    std::istream stream(&buffer);
+
+#if defined(EMBEDDED_NET_IN_PLACE)
+    return loadNet(stream, data, size);
+#else
+    return loadNet(stream, nullptr, 0);
+#endif
+#else
+    std::ifstream stream("network_file", std::ios::binary);
+
+    return loadNet(stream, nullptr, 0);
+#endif
+}
+
+/*static */bool Evaluator::initEval(std::istream & stream) {
+    return loadNet(stream, nullptr, 0);
 }
 
 /*static */bool Evaluator::setEvalFile(const std::string & evalFile)
@@ -262,14 +320,25 @@ int Evaluator::NnueEvaluate(Position & pos) {
 }
 
 //
-// Allocate the transformer on huge pages
+//  A private copy of the transformer, on huge pages, with each threat's psqt values right after its weights
 //
+
+struct Transformer::Storage
+{
+    static constexpr std::size_t ThreatPsqtOffset = HalfDimensions;
+    static constexpr std::size_t ThreatStride     = (HalfDimensions + PSQT_BUCKETS * sizeof(int32_t) + CACHE_LINE - 1) / CACHE_LINE * CACHE_LINE;
+
+    alignas(CACHE_LINE) int16_t biases[HalfDimensions];
+    alignas(CACHE_LINE) int16_t weights[HalfDimensions * InputDimensions];
+    alignas(CACHE_LINE) int32_t psqts[InputDimensions  * PSQT_BUCKETS];
+    alignas(CACHE_LINE) int8_t  threatBlock[std::size_t(ThreatDimensions) * ThreatStride];
+};
 
 static constexpr std::size_t HugePage = 2 * 1024 * 1024;
 
-static void * allocTransformer() {
+static void * allocStorage(std::size_t size) {
 
-    const std::size_t bytes = (sizeof(Transformer) + HugePage - 1) / HugePage * HugePage;
+    const std::size_t bytes = (size + HugePage - 1) / HugePage * HugePage;
 
 #if defined(_WIN32)
     void * raw = _aligned_malloc(bytes, HugePage);
@@ -286,28 +355,27 @@ static void * allocTransformer() {
     return raw;
 }
 
-TransformerPtr makeTransformer(std::istream & s) {
-    void * raw = allocTransformer();
-    return raw ? TransformerPtr(new (raw) Transformer(s)) : TransformerPtr();
-}
-
-TransformerPtr makeTransformer(const Transformer & source) {
-    void * raw = allocTransformer();
-    return raw ? TransformerPtr(new (raw) Transformer(source)) : TransformerPtr();
-}
-
-void TransformerDeleter::operator()(Transformer * t) const noexcept {
-
-    if (!t)
+Transformer::~Transformer()
+{
+    if (!m_storage)
         return;
 
-    t->~Transformer();
-
 #if defined(_WIN32)
-    _aligned_free(t);
+    _aligned_free(m_storage);
 #else
-    std::free(t);
+    std::free(m_storage);
 #endif
+}
+
+void Transformer::attach(Storage * storage) {
+    m_storage          = storage;
+    biases             = storage->biases;
+    weights            = storage->weights;
+    psqts              = storage->psqts;
+    m_threatWeights    = storage->threatBlock;
+    m_threatPsqts      = storage->threatBlock + Storage::ThreatPsqtOffset;
+    m_threatStride     = Storage::ThreatStride;
+    m_threatPsqtStride = Storage::ThreatStride;
 }
 
 static void readStrided(std::istream & s, std::int8_t * out, std::size_t rows, std::size_t width, std::size_t stride) {
@@ -316,23 +384,119 @@ static void readStrided(std::istream & s, std::int8_t * out, std::size_t rows, s
         s.read(reinterpret_cast<char*>(out + r * stride), width);
 }
 
-Transformer::Transformer(std::istream & s) {
+std::shared_ptr<Transformer> Transformer::read(std::istream & s) {
+    std::shared_ptr<Transformer> t(new Transformer);
+
+    void * raw = allocStorage(sizeof(Storage));
+
+    if (!raw)
+        return nullptr;
+
+    t->attach(new (raw) Storage);
+    auto & storage = *t->m_storage;
+
     std::uint32_t header;
     s.read(reinterpret_cast<char*>(&header), sizeof(header));
-    s.read(reinterpret_cast<char*>(biases), sizeof(biases));
+    s.read(reinterpret_cast<char*>(storage.biases), sizeof(storage.biases));
 
     if (header == ThreatHeader) {
-        readStrided(s, threatBlock, ThreatDimensions, HalfDimensions, ThreatStride);
-        s.read(reinterpret_cast<char*>(weights), sizeof(weights));
-        readStrided(s, threatBlock + ThreatPsqtOffset, ThreatDimensions, PSQT_BUCKETS * sizeof(std::int32_t), ThreatStride);
-        s.read(reinterpret_cast<char*>(psqts), sizeof(psqts));
+        readStrided(s, storage.threatBlock, ThreatDimensions, HalfDimensions, Storage::ThreatStride);
+        s.read(reinterpret_cast<char*>(storage.weights), sizeof(storage.weights));
+        readStrided(s, storage.threatBlock + Storage::ThreatPsqtOffset, ThreatDimensions, PSQT_BUCKETS * sizeof(std::int32_t), Storage::ThreatStride);
+        s.read(reinterpret_cast<char*>(storage.psqts), sizeof(storage.psqts));
     }
     else {
-        s.read(reinterpret_cast<char*>(weights), sizeof(weights));
-        s.read(reinterpret_cast<char*>(psqts), sizeof(psqts));
+        s.read(reinterpret_cast<char*>(storage.weights), sizeof(storage.weights));
+        s.read(reinterpret_cast<char*>(storage.psqts), sizeof(storage.psqts));
 
-        std::memset(threatBlock, 0, sizeof(threatBlock));
+        std::memset(storage.threatBlock, 0, sizeof(storage.threatBlock));
     }
+
+    return t;
+}
+
+std::shared_ptr<Transformer> Transformer::copy(const Transformer & source) {
+    std::shared_ptr<Transformer> t(new Transformer);
+
+    void * raw = allocStorage(sizeof(Storage));
+
+    if (!raw)
+        return nullptr;
+
+    t->attach(new (raw) Storage);
+    auto & storage = *t->m_storage;
+
+    std::memcpy(storage.biases, source.biases, sizeof(storage.biases));
+    std::memcpy(storage.weights, source.weights, sizeof(storage.weights));
+    std::memcpy(storage.psqts, source.psqts, sizeof(storage.psqts));
+
+    for (std::size_t i = 0; i < std::size_t(ThreatDimensions); ++i) {
+        std::memcpy(storage.threatBlock + i * Storage::ThreatStride, source.threatWeights(i), HalfDimensions);
+        std::memcpy(storage.threatBlock + i * Storage::ThreatStride + Storage::ThreatPsqtOffset, source.threatPsqts(i), PSQT_BUCKETS * sizeof(std::int32_t));
+    }
+
+    return t;
+}
+
+//
+//  Map every page of the weights before anything is timed, a bench included
+//
+
+static void prefault(const char * data, std::size_t bytes) {
+
+#if defined(__linux__) && !defined(__ANDROID__) && defined(MADV_POPULATE_READ)
+    const std::uintptr_t page  = 4096;
+    const std::uintptr_t first = reinterpret_cast<std::uintptr_t>(data) & ~(page - 1);
+    const std::uintptr_t last  = reinterpret_cast<std::uintptr_t>(data) + bytes;
+
+    if (!madvise(reinterpret_cast<void*>(first), last - first, MADV_POPULATE_READ))
+        return;
+#endif
+
+    // a kernel older than 5.14 maps a page on its first read
+    volatile char sink = 0;
+
+    for (std::size_t i = 0; i < bytes; i += 4096)
+        sink = sink + data[i];
+
+    sink = sink + data[bytes - 1];
+}
+
+//
+//  The transformer of a net with threats read where it lies, if every section starts on a cache line
+//
+
+std::shared_ptr<Transformer> Transformer::view(const char * data, std::size_t size) {
+
+    std::uint32_t header;
+    const char * at = data + sizeof(header);
+
+    if (size < FileBytes || reinterpret_cast<std::uintptr_t>(at) % CACHE_LINE)
+        return nullptr;
+
+    std::memcpy(&header, data, sizeof(header));
+
+    if (header != ThreatHeader)
+        return nullptr;
+
+    std::shared_ptr<Transformer> t(new Transformer);
+
+    t->biases          = reinterpret_cast<const int16_t*>(at);
+    at                += HalfDimensions * sizeof(int16_t);
+    t->m_threatWeights = reinterpret_cast<const int8_t*>(at);
+    at                += std::size_t(ThreatDimensions) * HalfDimensions;
+    t->weights         = reinterpret_cast<const int16_t*>(at);
+    at                += std::size_t(InputDimensions) * HalfDimensions * sizeof(int16_t);
+    t->m_threatPsqts   = reinterpret_cast<const int8_t*>(at);
+    at                += std::size_t(ThreatDimensions) * PSQT_BUCKETS * sizeof(int32_t);
+    t->psqts           = reinterpret_cast<const int32_t*>(at);
+
+    t->m_threatStride     = HalfDimensions;
+    t->m_threatPsqtStride = PSQT_BUCKETS * sizeof(int32_t);
+
+    prefault(data, FileBytes);
+
+    return t;
 }
 
 static const ThreatList EmptyThreats{};

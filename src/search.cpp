@@ -1552,6 +1552,23 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     }
 
     //
+    //  The last iteration stopped unfinished, so collect the nodes searched up to the stop
+    //
+
+    auto sumUp = [&]() {
+        sumNodes = m_nodes;
+        sumHits  = m_tbHits;
+
+        for (unsigned int i = 0; i < m_thc; ++i) {
+            sumNodes += m_threadParams[i].m_nodes;
+            sumHits  += m_threadParams[i].m_tbHits;
+        }
+
+        const auto dt = GetProcTime() - m_t0;
+        nps = dt ? 1000 * sumNodes / dt : 0;
+    };
+
+    //
     //  Stop worker threads if necessary
     //
 
@@ -1685,6 +1702,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             memcpy(m_pvPrev[0], best->pv, best->pvSize * sizeof(Move));
         }
 
+        sumUp();
         printPV(m_position, m_depth, m_selDepth, m_score, m_pvPrev[0], m_pvSizePrev[0], m_best, sumNodes, sumHits, nps);
     }
 
@@ -1696,8 +1714,10 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     m_ponderHit = false;
 
     if (!(m_flags & MODE_SILENT) && m_principalSearcher) {
-        if (!m_thc)
+        if (!m_thc) {
+            sumUp();
             printPV(m_position, m_depth, m_selDepth, m_score, m_pv[0], m_pvSize[0], m_best, sumNodes, sumHits, nps);
+        }
         printBestMove(this, m_position, m_best, m_ponder);
     }
 
