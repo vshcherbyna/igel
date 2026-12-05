@@ -622,7 +622,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //  singular extensions
         //
 
-        if (depth >= 8 && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
+        if (depth >= 6 + ttPv && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
             auto betaCut = ttScore - depth * 141 / 100;
             const auto savedSingularPly = m_singularPly;
             m_singularPly = ply;
@@ -638,6 +638,8 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                 return betaCut;
             else if (ttHit && ttScore >= beta)
                 extension = -2; // negative extension
+            else if (cutNode)
+                extension = -2;
         }
 
         if (quietMove) {
