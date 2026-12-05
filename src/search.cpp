@@ -284,6 +284,15 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     m_ttPvStack[ply] = ttPv;
 
     //
+    //  past the plain limit (2 off the pv, 1 on it) a singular move may extend only twice along a path,
+    //  or triple extensions and pv doubles feed each other and the tree runs away
+    //
+
+    m_multiExtensionStack[ply] = ply ? m_multiExtensionStack[ply - 1] : 0;
+    const int multiExtensions     = m_multiExtensionStack[ply];
+    const int plainExtensionLimit = onPV ? 1 : 2;
+
+    //
     //  tablebase probe
     //
 
@@ -446,6 +455,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                 m_nmpMinPly = ply + 3 * (depth - R) / 4;
                 const EVAL verifiedScore = abSearch(beta - 1, beta, depth - R, ply, false, false, false, skipMove);
                 m_nmpMinPly = 0;
+                m_multiExtensionStack[ply] = multiExtensions; // the verification search shares this ply
 
                 if (verifiedScore >= beta)
                     return isCheckMateScore(nullScore) ? beta : nullScore;
@@ -622,7 +632,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //  singular extensions
         //
 
-        if (depth >= 8 && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
+        if (depth >= 6 + ttPv && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
             auto betaCut = ttScore - depth * 141 / 100;
             const auto savedSingularPly = m_singularPly;
             m_singularPly = ply;
@@ -630,14 +640,26 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
             m_singularPly = savedSingularPly;
 
             if (score < betaCut) {
-                extension = 1;
-                if (!onPV && score < betaCut - 53)
-                    extension = 2;
+
+                //
+                //  a large correction marks a static eval the search should not trust, so extend more readily
+                //
+
+                const int correctionMargin = std::abs(staticEval - rawEval) / 8;
+                const int doubleMargin     = 53 + 300 * onPV - correctionMargin;
+                const int tripleMargin     = doubleMargin + 128;
+
+                extension = 1 + (score < betaCut - doubleMargin) + (quietMove && score < betaCut - tripleMargin);
+
+                if (extension > plainExtensionLimit && multiExtensions >= 2)
+                    extension = plainExtensionLimit;
             }
             else if (betaCut >= beta)
                 return betaCut;
             else if (ttHit && ttScore >= beta)
                 extension = -2; // negative extension
+            else if (cutNode)
+                extension = -2;
         }
 
         if (quietMove) {
@@ -659,6 +681,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
             m_moveStack[ply]  = mv;
             m_pieceStack[ply] = mv.Piece();
+            m_multiExtensionStack[ply] = multiExtensions + (extension > plainExtensionLimit);
 
             //
             // Save the parent's entry
