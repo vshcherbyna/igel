@@ -156,6 +156,7 @@ private:
     int m_pvSizePrev[MAX_PLY];
     Move m_killerMoves[MAX_PLY][2];
     bool m_ttPvStack[MAX_PLY];          // per-ply pv flag, carried into the transposition table
+    bool m_altSearchedStack[MAX_PLY];   // the excluded search at this ply rests on a searched alternative
     Move m_counterTable[14][64] = {};   // refutation move of the previous [piece][to]
     int16_t m_history[2][64][64][4];
     static constexpr int m_pawnHistoryBits = 11;

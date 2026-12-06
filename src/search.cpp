@@ -208,6 +208,9 @@ bool Search::isDraw()
 
 EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bool rootNode, bool cutNode, Move skipMove/*= 0*/)
 {
+    if (skipMove)
+        m_altSearchedStack[ply] = false;
+
     //
     //   qsearch
     //
@@ -268,8 +271,18 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         if (isValidScore(ttScore) && hEntry.depth >= depth && (depth == 0 || !onPV)) {
             if (!onPV && (m_position.Fifty() < 90) && (hEntry.type == HASH_EXACT
                 || (hEntry.type == HASH_BETA && ttScore >= beta)
-                || (hEntry.type == HASH_ALPHA && ttScore <= alpha)))
+                || (hEntry.type == HASH_ALPHA && ttScore <= alpha))) {
+
+                //
+                //  pruning exits, tablebase probes and stopped searches store no lower bound under the excluded-move
+                //  key, so a fail-high here replays a move loop or probcut answer that searched an alternative
+                //
+
+                if (skipMove && ttScore >= beta)
+                    m_altSearchedStack[ply] = true;
+
                 return ttScore;
+            }
         }
 
         hashMove = hEntry.move;
@@ -340,7 +353,15 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                 //
 
                 if ((type == HASH_EXACT) || (type == HASH_ALPHA ? (score <= alpha) : (score >= beta))) {
-                    TTable::instance().record(0, score, NO_SCORE, std::min(depth + 6, MAX_PLY - 1), ply, type, ttPv, hash);
+
+                    //
+                    //  wdl covers the whole position, the excluded move included: stored under the excluded-move key,
+                    //  it would come back as a cutoff that seems to rest on a searched alternative
+                    //
+
+                    if (!skipMove)
+                        TTable::instance().record(0, score, NO_SCORE, std::min(depth + 6, MAX_PLY - 1), ply, type, ttPv, hash);
+
                     return score;
                 }
             }
@@ -495,11 +516,22 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                     m_pieceStack[ply] = savedProbcutPiece;
 
                     //
+                    //  stopped search returns a score that proves nothing
+                    //
+
+                    if (m_flags & SEARCH_TERMINATED)
+                        return DRAW_SCORE;
+
+                    //
                     //  the capture and its depth - 4 search make a depth - 3 lower bound, worth keeping
                     //
 
                     if (score >= betaCut) {
                         TTable::instance().record(captureMove, score, ttEval, depth - 3, ply, HASH_BETA, ttPv, hash);
+
+                        if (skipMove)
+                            m_altSearchedStack[ply] = true; // the capture is a searched alternative
+
                         return score;
                     }
                 }
@@ -622,22 +654,29 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //  singular extensions
         //
 
-        if (depth >= 8 && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
+        if (depth >= 6 + ttPv && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
             auto betaCut = ttScore - depth * 141 / 100;
             const auto savedSingularPly = m_singularPly;
             m_singularPly = ply;
             auto score = abSearch(betaCut - 1, betaCut, depth / 2, ply, false, false, cutNode, mv);
             m_singularPly = savedSingularPly;
 
+            //
+            //  multicut and the negative extension for a tt score at or above beta work as in master from depth 8,
+            //  where master starts this search; below it they also need a searched alternative
+            //
+
             if (score < betaCut) {
                 extension = 1;
                 if (!onPV && score < betaCut - 53)
                     extension = 2;
             }
-            else if (betaCut >= beta)
+            else if (betaCut >= beta && (depth >= 8 || m_altSearchedStack[ply]))
                 return betaCut;
-            else if (ttHit && ttScore >= beta)
+            else if (ttHit && ttScore >= beta && (depth >= 8 || m_altSearchedStack[ply]))
                 extension = -2; // negative extension
+            else if (cutNode && m_altSearchedStack[ply])
+                extension = -2; // a pruning exit proves no alternative, and the move may be the only legal one
         }
 
         if (quietMove) {
@@ -647,6 +686,9 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
         if (m_position.MakeMove(mv)) {
             ++legalMoves;
+
+            if (skipMove)
+                m_altSearchedStack[ply] = true;
 
             if (quietMove)
                 legalQuiets.set(quietMoves.Size() - 1);
