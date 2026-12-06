@@ -209,6 +209,14 @@ bool Search::isDraw()
 EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bool rootNode, bool cutNode, Move skipMove/*= 0*/)
 {
     //
+    //  an excluded-move search records whether its answer rests on a searched alternative: a pruning exit
+    //  says nothing about the other moves, and can come even where the excluded move is the only legal one
+    //
+
+    if (skipMove)
+        m_alternativeSearchedStack[ply] = false;
+
+    //
     //   qsearch
     //
 
@@ -268,8 +276,18 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         if (isValidScore(ttScore) && hEntry.depth >= depth && (depth == 0 || !onPV)) {
             if (!onPV && (m_position.Fifty() < 90) && (hEntry.type == HASH_EXACT
                 || (hEntry.type == HASH_BETA && ttScore >= beta)
-                || (hEntry.type == HASH_ALPHA && ttScore <= alpha)))
+                || (hEntry.type == HASH_ALPHA && ttScore <= alpha))) {
+
+                //
+                //  pruning exits store nothing under the excluded-move key, so a cutoff here replays an answer
+                //  that searched the alternatives (or probed the tablebases)
+                //
+
+                if (skipMove)
+                    m_alternativeSearchedStack[ply] = true;
+
                 return ttScore;
+            }
         }
 
         hashMove = hEntry.move;
@@ -500,6 +518,10 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
                     if (score >= betaCut) {
                         TTable::instance().record(captureMove, score, ttEval, depth - 3, ply, HASH_BETA, ttPv, hash);
+
+                        if (skipMove)
+                            m_alternativeSearchedStack[ply] = true; // the capture is a searched alternative
+
                         return score;
                     }
                 }
@@ -622,7 +644,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //  singular extensions
         //
 
-        if (depth >= 8 && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
+        if (depth >= 6 + ttPv && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
             auto betaCut = ttScore - depth * 141 / 100;
             const auto savedSingularPly = m_singularPly;
             m_singularPly = ply;
@@ -638,6 +660,8 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                 return betaCut;
             else if (ttHit && ttScore >= beta)
                 extension = -2; // negative extension
+            else if (cutNode && m_alternativeSearchedStack[ply])
+                extension = -2; // a pruning exit proves no alternative, and the move may be the only legal one
         }
 
         if (quietMove) {
@@ -647,6 +671,9 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
         if (m_position.MakeMove(mv)) {
             ++legalMoves;
+
+            if (skipMove)
+                m_alternativeSearchedStack[ply] = true;
 
             if (quietMove)
                 legalQuiets.set(quietMoves.Size() - 1);
