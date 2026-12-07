@@ -185,9 +185,30 @@ static inline size_t firstBestIndex(const MoveList & mvlist, size_t i)
 }
 
 
+static bool isPinnedRecapture(const Position & pos, FLD from, FLD to, COLOR side, U64 occupied) {
+    const FLD king = pos.King(side);
+    const U64 ray  = BB_RAY[king][from];
+
+    if (!ray || (ray & BB_SINGLE[to]) || !(occupied & BB_SINGLE[king]))
+        return false;
+
+    const COLOR opponent = side ^ 1;
+    const auto slider    = (BB_BISHOP_ATTACKS[king] & BB_SINGLE[from]) ? BISHOP : ROOK;
+    U64 pinners          = ray & occupied & (pos.Bits(slider | opponent) | pos.Bits(QUEEN | opponent));
+
+    while (pinners) {
+        const FLD sniper = PopLSB(pinners);
+        if ((BB_BETWEEN[king][sniper] & occupied) == BB_SINGLE[from])
+            return true;
+    }
+
+    return false;
+}
+
 /*static */EVAL MoveEval::SEE_Exchange(Search * pSearch, FLD to, COLOR side, EVAL currScore, EVAL target, U64 occ)
 {
     U64 att = pSearch->m_position.GetAttacks(to, side, occ) & occ;
+
     if (att == 0)
         return currScore;
 
@@ -195,18 +216,20 @@ static inline size_t firstBestIndex(const MoveList & mvlist, size_t i)
     PIECE piece;
     EVAL newTarget = SORT_VALUE[KW] + 1;
 
-    while (att)
-    {
+    while (att) {
         FLD f = PopLSB(att);
         piece = pSearch->m_position[f];
-        if (SORT_VALUE[piece] < newTarget)
-        {
+        if (SORT_VALUE[piece] < newTarget) {
+            if (target != SORT_VALUE[KW] && isPinnedRecapture(pSearch->m_position, f, to, side, occ))
+                continue; // a pinned piece cannot recapture, but it still guards the square against a king
             from = f;
             newTarget = SORT_VALUE[piece];
         }
     }
 
-    assert(from < 64);
+    if (from == NF)
+        return currScore;
+
     occ ^= BB_SINGLE[from];
     EVAL score = -SEE_Exchange(pSearch, to, side ^ 1, -(currScore + target), newTarget, occ);
     return (score > currScore) ? score : currScore;
