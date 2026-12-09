@@ -421,7 +421,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //   null move
         //
 
-        if (!isNull && depth >= 3 && ply >= m_nmpMinPly && bestScore >= beta && (!(ttHit && hEntry.type == HASH_BETA && isValidScore(ttScore)) || ttScore >= beta) && m_position.NonPawnMaterial()) {
+        if (!skipMove && !isNull && depth >= 3 && ply >= m_nmpMinPly && bestScore >= beta && (!(ttHit && hEntry.type == HASH_BETA && isValidScore(ttScore)) || ttScore >= beta) && m_position.NonPawnMaterial()) {
             int R = (3515 + 133 * depth) / 768 + std::min(3, (bestScore - beta) / 96);
 
             const auto savedMove  = m_moveStack[ply];
