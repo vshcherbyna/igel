@@ -268,8 +268,21 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         if (isValidScore(ttScore) && hEntry.depth >= depth && (depth == 0 || !onPV)) {
             if (!onPV && (m_position.Fifty() < 90) && (hEntry.type == HASH_EXACT
                 || (hEntry.type == HASH_BETA && ttScore >= beta)
-                || (hEntry.type == HASH_ALPHA && ttScore <= alpha)))
+                || (hEntry.type == HASH_ALPHA && ttScore <= alpha))) {
+
+                //
+                //  The hash move refutes the parent's quiet move again: penalize it if the parent tried it early
+                //
+
+                if (ttScore >= beta && hEntry.move && !skipMove && ply >= 2) {
+                    const Move prior = m_moveStack[ply - 1];
+
+                    if (prior && !prior.Captured() && !prior.Promotion() && m_moveCountStack[ply - 1] < 5)
+                        History::penalizePriorQuiet(this, ply);
+                }
+
                 return ttScore;
+            }
         }
 
         hashMove = hEntry.move;

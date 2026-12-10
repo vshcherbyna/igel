@@ -90,6 +90,25 @@
         reward(pSearch->m_pawnHistory->entry[Search::pawnHistoryIndex(pSearch->m_position.pawnHash())][piece][to]);
 }
 
+/*static */void History::penalizePriorQuiet(Search * pSearch, int ply)
+{
+    assert(ply >= 2 && ply < MAX_PLY);
+
+    const Move prior = pSearch->m_moveStack[ply - 1];
+    const auto piece = pSearch->m_pieceStack[ply - 1];
+    const auto to    = prior.To();
+
+    auto penalize = [](int16_t & entry, int malus) {
+        entry = static_cast<int16_t>(entry - s_historyMultiplier * malus - entry * malus / s_historyDivisor);
+    };
+
+    if (pSearch->m_moveStack[ply - 2])
+        penalize(pSearch->m_followTable[0][pSearch->m_pieceStack[ply - 2]][pSearch->m_moveStack[ply - 2].To()][piece][to], 27);
+
+    if (ply >= 3 && pSearch->m_moveStack[ply - 3])
+        penalize(pSearch->m_followTable[1][pSearch->m_pieceStack[ply - 3]][pSearch->m_moveStack[ply - 3].To()][piece][to], 19);
+}
+
 /*static */int History::historyBonus(int depth) {
     return std::min(74 * depth * depth / 64 + 12, 425);
 }
