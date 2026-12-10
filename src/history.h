@@ -48,6 +48,7 @@ public:
     }
     static void updateStaticHistory(Search * pSearch, int ply);
     static void updatePriorQuiet(Search * pSearch, int ply, int depth, int bonusScale);
+    static void penalizePriorQuiet(Search * pSearch, int ply);
     HOT_FUNCTION static void updateHistory(Search * pSearch, const MoveList & quetMoves, int ply, int depth, U64 threats, const LegalQuietMask & legalQuiets);
     HOT_FUNCTION static void updateCaptureHistory(Search * pSearch, const Move * noisyMoves, size_t noisyTried, Move best, int depth);
     static void setKillerMove(Search * pSearch, Move mv, int ply);
