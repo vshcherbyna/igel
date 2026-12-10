@@ -164,6 +164,8 @@ private:
     };
     std::unique_ptr<PawnHistoryTable> m_pawnHistory;
     int16_t * m_quietHistoryStack[MAX_PLY + 4] = {};
+    int m_moveCountStack[MAX_PLY + 4] = {};   // 1-based place of the move made at a ply among its legal moves
+    int m_statScoreStack[MAX_PLY + 4] = {};   // history sum of the quiet move made at a ply, as LMR reads it
     int16_t m_captureHistory[14][64][14];   // [piece][to][captured] of captures and promotions
     Move m_moveStack[MAX_PLY + 4];
     PIECE m_pieceStack[MAX_PLY + 4];

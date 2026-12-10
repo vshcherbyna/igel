@@ -657,8 +657,11 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
             TTable::instance().prefetchEntry(m_position.Hash());
             prefetchCorrection();
 
-            m_moveStack[ply]  = mv;
-            m_pieceStack[ply] = mv.Piece();
+            m_moveStack[ply]      = mv;
+            m_pieceStack[ply]     = mv.Piece();
+
+            m_moveCountStack[ply] = legalMoves;
+            m_statScoreStack[ply] = quietMove ? history.history + history.cmhistory + history.fmhistory : 0;
 
             //
             // Save the parent's entry
@@ -786,6 +789,24 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     }
 
     assert((m_position.Fifty() >= 100) == false); // we must cut off at the begining of a node search for draws
+
+    //
+    //  No move beat alpha, so the opponent's quiet move that led here refuted all of ours: credit it
+    //
+
+    if (type == HASH_ALPHA && legalMoves && !skipMove && ply >= 1 && !(m_flags & SEARCH_TERMINATED)) {
+        const Move prior = m_moveStack[ply - 1];
+
+        if (prior && !prior.Captured() && !prior.Promotion()) {
+            int bonusScale = -235 - m_statScoreStack[ply - 1] / 80 + std::min(59 * depth, 431);
+            bonusScale += 200 * (m_moveCountStack[ply - 1] > 8);
+            bonusScale += 152 * (!inCheck && bestScore <= staticEval - 53);
+            bonusScale += 153 * (!isCheckMateScore(m_evalStack[ply - 1]) && bestScore <= -m_evalStack[ply - 1] - 31);
+
+            if (bonusScale > 0)
+                History::updatePriorQuiet(this, ply, depth, bonusScale);
+        }
+    }
 
     TTable::instance().record(bestMove, bestScore, ttEval, depth, ply, type, ttPv, hash);
 

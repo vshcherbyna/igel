@@ -60,6 +60,36 @@
     *entry = static_cast<int16_t>(*entry + s_historyMultiplier * bonus - *entry * std::abs(bonus) / s_historyDivisor);
 }
 
+/*static */void History::updatePriorQuiet(Search * pSearch, int ply, int depth, int bonusScale)
+{
+    assert(ply >= 1 && ply < MAX_PLY);
+
+    //
+    //  Bonus goes where the quiet move's own history lives
+    //
+
+    const int  bonus = std::min(historyBonus(depth) * bonusScale / 256, 425);
+    const Move prior = pSearch->m_moveStack[ply - 1];
+    const auto piece = pSearch->m_pieceStack[ply - 1];
+    const auto to    = prior.To();
+
+    auto reward = [bonus](int16_t & entry) {
+        entry = static_cast<int16_t>(entry + s_historyMultiplier * bonus - entry * bonus / s_historyDivisor);
+    };
+
+    if (auto * entry = pSearch->m_quietHistoryStack[ply - 1])
+        reward(*entry);
+
+    if (ply >= 2 && pSearch->m_moveStack[ply - 2])
+        reward(pSearch->m_followTable[0][pSearch->m_pieceStack[ply - 2]][pSearch->m_moveStack[ply - 2].To()][piece][to]);
+
+    if (ply >= 3 && pSearch->m_moveStack[ply - 3])
+        reward(pSearch->m_followTable[1][pSearch->m_pieceStack[ply - 3]][pSearch->m_moveStack[ply - 3].To()][piece][to]);
+
+    if (GetPieceType(piece) != PAWN)
+        reward(pSearch->m_pawnHistory->entry[Search::pawnHistoryIndex(pSearch->m_position.pawnHash())][piece][to]);
+}
+
 /*static */int History::historyBonus(int depth) {
     return std::min(74 * depth * depth / 64 + 12, 425);
 }
