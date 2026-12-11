@@ -73,6 +73,16 @@
     const auto killer1 = pSearch->m_killerMoves[ply][1];
     const auto side = pSearch->m_position.Side();
     const auto & pawnHistory = pSearch->m_pawnHistory->entry[Search::pawnHistoryIndex(pSearch->m_position.pawnHash())];
+    const auto & pos = pSearch->m_position;
+
+    //
+    //  Squares from which each piece type checks the enemy king
+    //
+
+    const FLD king      = pos.King(side ^ 1);
+    const U64 diagonals = BishopAttacks(king, pos.BitsAll());
+    const U64 lines     = RookAttacks(king, pos.BitsAll());
+    const U64 checks[]  = { 0, BB_PAWN_ATTACKS[king][side ^ 1], BB_KNIGHT_ATTACKS[king], diagonals, lines, diagonals | lines, 0 };
 
     for (size_t j = 0; j < mvSize; ++j)
     {
@@ -108,6 +118,9 @@
 
             if (followMove)
                 mvlist[j].m_score += pSearch->m_followTable[1][followPiece][followTo][mv.Piece()][mv.To()] * 1032 / 1024;
+
+            if ((checks[mv.Piece() / 2] & BB_SINGLE[mv.To()]) && MoveEval::SEE(pSearch, mv) >= -36)
+                mvlist[j].m_score += 16384; // a check that loses no material
         }
     }
 }
