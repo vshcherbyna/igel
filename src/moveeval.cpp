@@ -80,20 +80,17 @@
     //
 
     const FLD king      = pos.King(side ^ 1);
-    const U64 diagonals = BishopAttacks(king, pos.BitsAll());
-    const U64 lines     = RookAttacks(king, pos.BitsAll());
+    const U64 diagonals = threats ? BishopAttacks(king, pos.BitsAll()) : 0; // no threats means no quiets to score
+    const U64 lines     = threats ? RookAttacks(king, pos.BitsAll())   : 0;
     const U64 checks[]  = { 0, BB_PAWN_ATTACKS[king][side ^ 1], BB_KNIGHT_ATTACKS[king], diagonals, lines, diagonals | lines, 0 };
 
-    for (size_t j = 0; j < mvSize; ++j)
-    {
+    for (size_t j = 0; j < mvSize; ++j) {
         Move mv = mvlist[j].m_mv;
-        if (mv == hashMove)
-        {
+        if (mv == hashMove) {
             mvlist[j].m_score = s_SortHash;
             mvlist.Swap(j, 0);
         }
-        else if (mv.Captured() || mv.Promotion())
-        {
+        else if (mv.Captured() || mv.Promotion()) {
             EVAL s_piece = SORT_VALUE[mv.Piece()];
             EVAL s_captured = SORT_VALUE[mv.Captured()];
             EVAL s_promotion = SORT_VALUE[mv.Promotion()];
@@ -248,6 +245,28 @@ static bool isPinnedRecapture(const Position & pos, FLD from, FLD to, COLOR side
     return (score > currScore) ? score : currScore;
 }
 
+static EVAL SEE_DoublePush(Search * pSearch, FLD from, FLD to, COLOR side, U64 occ) {
+    const Position & pos = pSearch->m_position;
+    const FLD ep         = (from + to) / 2;
+    const U64 king       = pos.Bits(KING | side);
+    EVAL score           = -MoveEval::SEE_Exchange(pSearch, to, side ^ 1, 0, VAL_P, occ);
+    U64 takers           = BB_PAWN_ATTACKS[ep][side] & pos.Bits(PAWN | (side ^ 1));
+
+    while (takers) {
+        const U64 after = occ ^ BB_SINGLE[PopLSB(takers)] ^ BB_SINGLE[ep];
+
+        if (pos.GetAttacks(pos.King(side ^ 1), side, after) & after) // a pawn may not take if that leaves its king in check
+            continue;
+
+        if ((BB_KING_ATTACKS[ep] & king) && !(pos.GetAttacks(ep, side ^ 1, after ^ king) & after)) // the king takes back safely
+            continue;
+
+        score = std::min(score, MoveEval::SEE_Exchange(pSearch, ep, side, -VAL_P, VAL_P, after));
+    }
+
+    return score;
+}
+
 /*static */EVAL MoveEval::SEE(Search * pSearch, const Move & mv)
 {
     FLD from = mv.From();
@@ -265,6 +284,14 @@ static bool isPinnedRecapture(const Position & pos, FLD from, FLD to, COLOR side
     }
 
     U64 occ = pSearch->m_position.BitsAll() ^ BB_SINGLE[from];
+
+    //
+    //  A double push can also be taken en passant
+    //
+
+    if ((from ^ to) == 16 && GetPieceType(piece) == PAWN)
+        return SEE_DoublePush(pSearch, from, to, side, occ);
+
     EVAL score = -SEE_Exchange(pSearch, to, side ^ 1, -score0, SORT_VALUE[piece], occ);
 
     return score;
