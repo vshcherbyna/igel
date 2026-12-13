@@ -158,7 +158,18 @@ public:
     FLD    EP() const { return m_ep; }
     std::string FEN() const;
     int    Fifty() const { return m_fifty; }
-    U64    GetAttacks(FLD to, COLOR side, U64 occ) const;
+
+    FORCE_INLINE U64 GetAttacks(FLD to, COLOR side, U64 occ) const {
+        U64 att = 0;
+
+        att |= BB_PAWN_ATTACKS[to][side ^ 1] & Bits(PW | side);
+        att |= BB_KNIGHT_ATTACKS[to] & Bits(NW | side);
+        att |= BB_KING_ATTACKS[to] & Bits(KW | side);
+        att |= BishopAttacks(to, occ) & (Bits(BW | side) | Bits(QW | side));
+        att |= RookAttacks(to, occ) & (Bits(RW | side) | Bits(QW | side));
+        return att;
+    }
+
     FORCE_INLINE U64 Hash() const { return m_hash ^ s_hashSide[m_side] ^ s_hashCastlings[m_castlings] ^ s_hashEP[m_ep]; }
 
     FORCE_INLINE U64 HashAfter(Move mv) const {

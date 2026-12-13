@@ -199,18 +199,6 @@ std::string Position::FEN() const
     return fen.str();
 }
 
-U64 Position::GetAttacks(FLD to, COLOR side, U64 occ) const
-{
-    U64 att = 0;
-
-    att |= BB_PAWN_ATTACKS[to][side ^ 1] & Bits(PW | side);
-    att |= BB_KNIGHT_ATTACKS[to] & Bits(NW | side);
-    att |= BB_KING_ATTACKS[to] & Bits(KW | side);
-    att |= BishopAttacks(to, occ) & (Bits(BW | side) | Bits(QW | side));
-    att |= RookAttacks(to, occ) & (Bits(RW | side) | Bits(QW | side));
-    return att;
-}
-
 void Position::InitHashNumbers()
 {
     RandSeed(30147);
