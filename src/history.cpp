@@ -73,8 +73,9 @@
     const auto piece = pSearch->m_pieceStack[ply - 1];
     const auto to    = prior.To();
 
-    auto reward = [bonus](int16_t & entry) {
-        entry = static_cast<int16_t>(entry + s_historyMultiplier * bonus - entry * bonus / s_historyDivisor);
+    auto reward = [bonus](auto & entry) {
+        const int value = entry; // read once, another thread may write it meanwhile
+        entry = static_cast<int16_t>(value + s_historyMultiplier * bonus - value * bonus / s_historyDivisor);
     };
 
     if (auto * entry = pSearch->m_quietHistoryStack[ply - 1])
@@ -87,7 +88,7 @@
         reward(pSearch->m_followTable[1][pSearch->m_pieceStack[ply - 3]][pSearch->m_moveStack[ply - 3].To()][piece][to]);
 
     if (GetPieceType(piece) != PAWN)
-        reward(pSearch->m_pawnHistory->entry[Search::pawnHistoryIndex(pSearch->m_position.pawnHash())][piece][to]);
+        reward(pSearch->m_pawnHistory[pSearch->pawnHistoryIndex(pSearch->m_position.pawnHash())][piece][to]);
 }
 
 /*static */int History::historyBonus(int depth) {
@@ -114,7 +115,7 @@
     auto followTo = followMove.To();
 
     auto colour = pSearch->m_position.Side();
-    auto & pawnHistory = pSearch->m_pawnHistory->entry[Search::pawnHistoryIndex(pSearch->m_position.pawnHash())];
+    auto & pawnHistory = pSearch->m_pawnHistory[pSearch->pawnHistoryIndex(pSearch->m_position.pawnHash())];
 
     auto s = quetMoves.Size();
     auto best = quetMoves[s - 1].m_mv;
@@ -144,7 +145,8 @@
                 pawnDelta = pawnDelta * 239 / 1024;
 
             auto & pawnEntry = pawnHistory[piece][to];
-            pawnEntry = static_cast<int16_t>(pawnEntry + s_historyMultiplier * pawnDelta - pawnEntry * std::abs(pawnDelta) / s_historyDivisor);
+            const int pawnValue = pawnEntry; // read once, another thread may write it meanwhile
+            pawnEntry = static_cast<int16_t>(pawnValue + s_historyMultiplier * pawnDelta - pawnValue * std::abs(pawnDelta) / s_historyDivisor);
         }
 
         if (counterMove) {

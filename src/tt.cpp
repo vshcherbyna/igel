@@ -22,6 +22,7 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <system_error>
 #include <thread>
 
 #if defined(_WIN32)
@@ -199,16 +200,29 @@ bool TTable::clearHash(unsigned int threads)
     //
 
     std::vector<std::thread> workers;
+    workers.reserve(threads);
 
-    for (unsigned int i = 0; i < threads; i++) {
-        workers.push_back(std::thread([tt, size, i, threads]()
-            {
-                Numa::bindThisThread(Numa::nodeOfThread(i));
+    unsigned int i = 0;
 
-                size_t range = size / threads;
-                void* ptr = (unsigned char*)tt + (i * range);
-                memset(ptr, 0, range);
-            }));
+    try {
+        for (; i < threads; i++) {
+            workers.push_back(std::thread([tt, size, i, threads]()
+                {
+                    Numa::bindThisThread(Numa::nodeOfThread(i));
+
+                    size_t range = size / threads;
+                    void* ptr = (unsigned char*)tt + (i * range);
+                    memset(ptr, 0, range);
+                }));
+        }
+    }
+    catch (const std::system_error &) {
+        //
+        //  a worker could not be started, so this thread clears its part of the table and the parts after it
+        //
+
+        size_t range = size / threads;
+        memset((unsigned char*)tt + (i * range), 0, (threads - i) * range);
     }
 
     //

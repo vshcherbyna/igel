@@ -30,11 +30,12 @@
 #endif
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <iostream>
 #include <sstream>
 
-const std::string VERSION = "3.9.6";
+const std::string VERSION = "3.9.7";
 #if defined(PURE_HCE)
 const std::string PROGRAM_NAME = "Igel HCE";
 #else
@@ -365,11 +366,14 @@ void Uci::onSetOption(commandParams params)
         }
     }
     else if (name == "Threads") {
-        auto threads = atoi(value.c_str());
+        int threads = 0;
+        auto end    = value.data() + value.size();
+        auto result = std::from_chars(value.data(), end, threads);
 
-        if (threads > MAX_THREADS || threads < MIN_THREADS)
+        if (result.ec != std::errc() || result.ptr != end || threads > MAX_THREADS || threads < MIN_THREADS)
             std::cout << "Unable set threads value. Make sure number is correct" << std::endl;
-        setThreads(threads, false);
+        else
+            setThreads(threads, false);
     }
     else if (name == "NumaPolicy") {
         if (Numa::setPolicy(value))
