@@ -46,7 +46,7 @@ public:
     bool parseTime(const std::vector<std::string> & cmdline, bool whiteSide);
     TimeControl getTimeMode();
     void setPonderMode(bool ponder);
-    U32 getSoftLimit();
+    U32 getSoftLimit(int stability, int bestMoveShare, EVAL recentDrop) const;
     U32 getHardLimit();
     U32 getDepthLimit();
     U32 getNodesLimit();
@@ -58,7 +58,7 @@ private:
     U32 getMiddleGameTimeBonus(U32 remainingTime, U32 hardLimit);
 
 private:
-    U32 m_defTimeSlice;
+    U32 m_incrementBase;
     U32 m_softLimit;
     U32 m_hardLimit;
 

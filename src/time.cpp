@@ -33,7 +33,7 @@ Time & Time::instance()
 
 void Time::reset()
 {
-    m_defTimeSlice  = 1000;
+    m_incrementBase = 0;
     m_softLimit     = 1000;
     m_hardLimit     = 1000;
 
@@ -164,6 +164,9 @@ bool Time::evaluate()
     m_hardLimit = (m_remainingTime / 13) + (m_increment / 2) + bonus;
     m_softLimit = m_increment ? (m_hardLimit / 4) : (m_hardLimit / 6);
 
+    if (m_increment)
+        m_incrementBase = m_softLimit;
+
     return true;
 }
 
@@ -195,8 +198,17 @@ void Time::resetAdjustment()
     m_prevScore = DRAW_SCORE;
 }
 
-U32 Time::getSoftLimit()
+U32 Time::getSoftLimit(int stability, int bestMoveShare, EVAL recentDrop) const
 {
+    //
+    // Stable move can recover from earlier score drops
+    //
+
+    if (m_incrementBase && stability >= 5 && bestMoveShare >= 900) {
+        const double factor = 1.0 + std::clamp(recentDrop, 0, 40) / 80.0;
+        return std::min(m_softLimit, static_cast<U32>(m_incrementBase * factor));
+    }
+
     return m_softLimit;
 }
 
