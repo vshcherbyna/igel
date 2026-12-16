@@ -55,7 +55,7 @@ public:
 public:
     int handleCommands();
     int onBench(const char* depth, const char* evalFile);
-    static commandParams split(const std::string & s, const std::string & sep = " ");
+    static commandParams split(const std::string & s, const std::string & sep = " \t\r");
 
 private:
     void onUci();
