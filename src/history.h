@@ -33,6 +33,7 @@ class History
 
 public:
     using LegalQuietMask = std::bitset<256>; // indices in the quiet MoveList
+    using FollowRow      = int16_t (*)[64];  // follow plane entries [piece][to] after one earlier move
     struct HistoryHeuristics
     {
         HistoryHeuristics() : history{ 0 }, cmhistory{0}, fmhistory{0} {}
@@ -52,6 +53,7 @@ public:
     HOT_FUNCTION static void updateCaptureHistory(Search * pSearch, const Move * noisyMoves, size_t noisyTried, Move best, int depth);
     static void setKillerMove(Search * pSearch, Move mv, int ply);
     HOT_FUNCTION static void fetchHistory(Search * pSearch, Move mv, int ply, HistoryHeuristics & hh, U64 threats);
+    static FollowRow followRow(Search * pSearch, int ply, int back);
 
 private:
     static int historyBonus(int depth);

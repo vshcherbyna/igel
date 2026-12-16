@@ -87,6 +87,14 @@
     if (ply >= 3 && pSearch->m_moveStack[ply - 3])
         reward(pSearch->m_followTable[1][pSearch->m_pieceStack[ply - 3]][pSearch->m_moveStack[ply - 3].To()][piece][to]);
 
+    if (isValidEval(pSearch->m_evalStack[ply - 1])) { // the parent was not in check
+        if (const auto follow4 = followRow(pSearch, ply - 1, 4))
+            reward(follow4[piece][to]);
+
+        if (const auto follow6 = followRow(pSearch, ply - 1, 6))
+            reward(follow6[piece][to]);
+    }
+
     if (GetPieceType(piece) != PAWN)
         reward(pSearch->m_pawnHistory[pSearch->pawnHistoryIndex(pSearch->m_position.pawnHash())][piece][to]);
 }
@@ -113,6 +121,14 @@
     auto followMove = pSearch->m_moveStack[ply - 2];
     auto followPiece = pSearch->m_pieceStack[ply - 2];
     auto followTo = followMove.To();
+
+    //
+    //  Own moves four and six plies back share the follow plane, outside check
+    //
+
+    const auto inCheck = pSearch->m_position.InCheck();
+    const auto follow4 = inCheck ? nullptr : followRow(pSearch, ply, 4);
+    const auto follow6 = inCheck ? nullptr : followRow(pSearch, ply, 6);
 
     auto colour = pSearch->m_position.Side();
     auto & pawnHistory = pSearch->m_pawnHistory[pSearch->pawnHistoryIndex(pSearch->m_position.pawnHash())];
@@ -159,6 +175,21 @@
             int fentry = pSearch->m_followTable[1][followPiece][followTo][mv.Piece()][to];
             fentry += s_historyMultiplier * delta - fentry * abs(delta) / s_historyDivisor;
             pSearch->m_followTable[1][followPiece][followTo][piece][to] = static_cast<int16_t>(fentry);
+        }
+
+        if (!legalQuiets.test(i))
+            continue;
+
+        if (follow4) {
+            auto f4entry = follow4[piece][to];
+            f4entry += s_historyMultiplier * delta - f4entry * abs(delta) / s_historyDivisor;
+            follow4[piece][to] = static_cast<int16_t>(f4entry);
+        }
+
+        if (follow6) {
+            auto f6entry = follow6[piece][to];
+            f6entry += s_historyMultiplier * delta - f6entry * abs(delta) / s_historyDivisor;
+            follow6[piece][to] = static_cast<int16_t>(f6entry);
         }
     }
 }
@@ -227,4 +258,12 @@
         if (followMove)
             hh.fmhistory = pSearch->m_followTable[1][followPiece][followTo][mv.Piece()][to];
     }
+}
+
+/*static */History::FollowRow History::followRow(Search * pSearch, int ply, int back)
+{
+    if (ply < back || !pSearch->m_moveStack[ply - back])
+        return nullptr;
+
+    return pSearch->m_followTable[1][pSearch->m_pieceStack[ply - back]][pSearch->m_moveStack[ply - back].To()];
 }

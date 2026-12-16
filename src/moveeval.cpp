@@ -68,6 +68,14 @@
     auto followPiece = ply >= 2 ? pSearch->m_pieceStack[ply - 2] : 0;
     auto followTo = ply >= 2 ? followMove.To() : 0;
 
+    //
+    //  Own moves four and six plies back share the follow plane, outside check
+    //
+
+    const auto inCheck = pSearch->m_position.InCheck();
+    const auto follow4 = threats && !inCheck ? History::followRow(pSearch, ply, 4) : nullptr; // no threats means no quiets to score
+    const auto follow6 = threats && !inCheck ? History::followRow(pSearch, ply, 6) : nullptr;
+
     auto mvSize = mvlist.Size();
     const auto killer0 = pSearch->m_killerMoves[ply][0];
     const auto killer1 = pSearch->m_killerMoves[ply][1];
@@ -115,6 +123,12 @@
 
             if (followMove)
                 mvlist[j].m_score += pSearch->m_followTable[1][followPiece][followTo][mv.Piece()][mv.To()] * 1032 / 1024;
+
+            if (follow4)
+                mvlist[j].m_score += follow4[mv.Piece()][mv.To()];
+
+            if (follow6)
+                mvlist[j].m_score += follow6[mv.Piece()][mv.To()] / 2;
 
             if ((checks[mv.Piece() / 2] & BB_SINGLE[mv.To()]) && MoveEval::SEE(pSearch, mv) >= -36)
                 mvlist[j].m_score += 16384; // a check that loses no material
