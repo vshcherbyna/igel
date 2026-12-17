@@ -1510,7 +1510,8 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     uint64_t nps = 0;
 
     Move prevBest{};
-    int bestMoveStability = 0;
+    int bestMoveStability =  0;
+    EVAL recentScores[3]  = {0};
 
     for (m_depth = depth; m_depth < maxDepth; ++m_depth) {
 
@@ -1593,21 +1594,29 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             nps = 1000 * sumNodes / dt;
 
         //
-        //  Scale the soft limit by best move stability: an unsettled search earns more
-        //  time while a best move stable for many iterations is released early
+        // Compare completed iterations only
         //
 
-        U64 softLimit = static_cast<U64>(m_time.getSoftLimit()) * (130 - 5 * bestMoveStability) / 100;
+        const auto recentDrop     = recentScores[m_depth % 3] - m_score;
+        recentScores[m_depth % 3] = m_score;
 
-        //
-        //  Move that took nearly all of the nodes is clearly best
-        //
+        const auto useNodeShare = m_depth >= 8 && m_best;
+        int bestMoveShare = 0;
 
-        if (m_depth >= 8 && m_best) {
+        if (useNodeShare) {
             const NODES bestMoveNodes = m_rootMoveNodes[m_best.From()][m_best.To()];
-            const int bestMoveShare   = static_cast<int>(1000 * bestMoveNodes / std::max<NODES>(m_nodes, 1));
-            softLimit = softLimit * std::clamp(2650 - 2 * bestMoveShare, 500, 1600) / 1000;
+            bestMoveShare = static_cast<int>(1000 * bestMoveNodes / std::max<NODES>(m_nodes, 1));
         }
+
+        //
+        // Apply the stability and node share discounts after limiting extra time
+        //
+
+        U64 softLimit = m_time.getSoftLimit(bestMoveStability, bestMoveShare, recentDrop);
+        softLimit     = softLimit * (130 - 5 * bestMoveStability) / 100;
+
+        if (useNodeShare)
+            softLimit = softLimit * std::clamp(2650 - 2 * bestMoveShare, 500, 1600) / 1000;
 
         if (m_time.getTimeMode() == Time::TimeControl::TimeLimit && dt >= softLimit) {
             m_flags |= TERMINATED_BY_LIMIT;
