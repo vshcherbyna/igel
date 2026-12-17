@@ -198,18 +198,50 @@ void Time::resetAdjustment()
     m_prevScore = DRAW_SCORE;
 }
 
-U32 Time::getSoftLimit(int stability, int bestMoveShare, EVAL recentDrop) const
-{
+bool Time::isStableMove(int stability, int bestMoveShare, EVAL recentDrop) const {
+
+    //
+    // Keep the original threshold when the three-depth drop exceeds the 1.5x time bonus
+    //
+
+    const auto requiredShare = recentDrop > 40 ? 900 : 800;
+    return m_incrementBase && stability >= 5 && bestMoveShare >= requiredShare;
+}
+
+U32 Time::getSoftLimit(int stability, int bestMoveShare, EVAL recentDrop) const {
+
     //
     // Stable move can recover from earlier score drops
     //
 
-    if (m_incrementBase && stability >= 5 && bestMoveShare >= 900) {
+    if (isStableMove(stability, bestMoveShare, recentDrop)) {
         const double factor = 1.0 + std::clamp(recentDrop, 0, 40) / 80.0;
         return std::min(m_softLimit, static_cast<U32>(m_incrementBase * factor));
     }
 
     return m_softLimit;
+}
+
+U64 Time::getMoveTimeLimit(int stability, int bestMoveShare, EVAL recentDrop, bool recapture) const {
+
+    U64 limit = getSoftLimit(stability, bestMoveShare, recentDrop);
+    limit     = limit * (130 - 5 * stability) / 100;
+
+    //
+    // Negative share means the search is too shallow to use node counts
+    //
+
+    if (bestMoveShare >= 0)
+        limit = limit * std::clamp(2650 - 2 * bestMoveShare, 500, 1600) / 1000;
+
+    //
+    // Release a stable recapture early unless the score is falling
+    //
+
+    if (recapture && isStableMove(stability, bestMoveShare, recentDrop) && recentDrop <= 40)
+        limit /= 4;
+
+    return limit;
 }
 
 U32 Time::getHardLimit()

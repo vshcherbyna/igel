@@ -47,11 +47,13 @@ public:
     TimeControl getTimeMode();
     void setPonderMode(bool ponder);
     U32 getSoftLimit(int stability, int bestMoveShare, EVAL recentDrop) const;
+    U64 getMoveTimeLimit(int stability, int bestMoveShare, EVAL recentDrop, bool recapture) const;
     U32 getHardLimit();
     U32 getDepthLimit();
     U32 getNodesLimit();
 
 private:
+    bool isStableMove(int stability, int bestMoveShare, EVAL recentDrop) const;
     void reset();
     bool evaluate();
     U32 getEnemyLowTimeBonus();

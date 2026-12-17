@@ -1601,22 +1601,16 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         recentScores[m_depth % 3] = m_score;
 
         const auto useNodeShare = m_depth >= 8 && m_best;
-        int bestMoveShare = 0;
+        int bestMoveShare = -1;
 
         if (useNodeShare) {
             const NODES bestMoveNodes = m_rootMoveNodes[m_best.From()][m_best.To()];
             bestMoveShare = static_cast<int>(1000 * bestMoveNodes / std::max<NODES>(m_nodes, 1));
         }
 
-        //
-        // Apply the stability and node share discounts after limiting extra time
-        //
-
-        U64 softLimit = m_time.getSoftLimit(bestMoveStability, bestMoveShare, recentDrop);
-        softLimit     = softLimit * (130 - 5 * bestMoveStability) / 100;
-
-        if (useNodeShare)
-            softLimit = softLimit * std::clamp(2650 - 2 * bestMoveShare, 500, 1600) / 1000;
+        const auto last      = m_position.LastMove();
+        const auto recapture = last.Captured() && m_best.Captured() && !m_best.Promotion() && last.To() == m_best.To();
+        const U64 softLimit  = m_time.getMoveTimeLimit(bestMoveStability, bestMoveShare, recentDrop, recapture);
 
         if (m_time.getTimeMode() == Time::TimeControl::TimeLimit && dt >= softLimit) {
             m_flags |= TERMINATED_BY_LIMIT;
