@@ -1512,6 +1512,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     Move prevBest{};
     int bestMoveStability =  0;
     EVAL recentScores[3]  = {0};
+    const auto lastMove   = m_position.LastMove();
 
     for (m_depth = depth; m_depth < maxDepth; ++m_depth) {
 
@@ -1617,6 +1618,9 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
 
         if (useNodeShare)
             softLimit = softLimit * std::clamp(2650 - 2 * bestMoveShare, 500, 1600) / 1000;
+
+        if (useNodeShare && m_best.isPlainRecapture(lastMove))
+            softLimit = m_time.getRecaptureLimit(softLimit, bestMoveStability, bestMoveShare, recentDrop);
 
         if (m_time.getTimeMode() == Time::TimeControl::TimeLimit && dt >= softLimit) {
             m_flags |= TERMINATED_BY_LIMIT;

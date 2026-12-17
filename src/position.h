@@ -74,6 +74,7 @@ public:
     FLD Captured() const { return (m_data >> 16) & 0x0f; }
     FLD Promotion() const { return (m_data >> 12) & 0x0f; }
     bool IsCastling() const { return (m_data & CASTLING_FLAG) != 0; }
+    bool isPlainRecapture(Move last) const { return last.Captured() && Captured() && !Promotion() && To() == last.To(); }
     inline void reset() { m_data = 0; }
     operator U32() const { return m_data; }
 
