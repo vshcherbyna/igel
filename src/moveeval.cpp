@@ -108,7 +108,8 @@
         else if (counterMove && mv == pSearch->m_counterTable[counterPiece][counterTo])
             mvlist[j].m_score = s_SortCounter;
         else {
-            mvlist[j].m_score = pSearch->m_history[side][mv.From()][mv.To()][History::threatIndex(mv, threats)] + pawnHistory[mv.Piece()][mv.To()] * 932 / 1024;
+            const int pawnScore = pawnHistory[mv.Piece()][mv.To()];
+            mvlist[j].m_score   = pSearch->m_history[side][mv.From()][mv.To()][History::threatIndex(mv, threats)] + (pawnScore > 0 ? 4096 + pawnScore / 2 : 2 * pawnScore);
 
             if (counterMove)
                 mvlist[j].m_score += pSearch->m_followTable[0][counterPiece][counterTo][mv.Piece()][mv.To()] * 987 / 1024;
