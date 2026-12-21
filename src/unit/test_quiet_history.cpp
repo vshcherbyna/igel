@@ -186,7 +186,7 @@ TEST(QuietHistory, ThreatBucketsAreIndependentAndUsedByOrdering) {
             History::fetchHistory(s.get(), m, 2, hh, masks[queried]);
             EXPECT_EQ(hh.history, trained == queried ? 960 : 0);
             MoveEval::sortMoves(s.get(), moves, Move{}, 2, masks[queried]);
-            EXPECT_EQ(moves[0].m_score, hh.history + HistoryTestAccess::pawn(*s, m) * 932 / 1024);
+            EXPECT_EQ(moves[0].m_score, hh.history + 4096 + 960 / 2);
         }
     }
 }
@@ -295,7 +295,9 @@ TEST(QuietHistory, PawnHistoryChangesOrderingButNotSearchHistory) {
     auto s = historySearch();
     const Move m(G1, F3, NW);
     const U64 threats = History::enemyAttacks(s->m_position);
-    for (int value : {-4096, 0, 4096}) {
+    const int scores[][2] = {{-4096, -8192}, {-1, -2}, {0, 0}, {1, 4096}, {4096, 6144}, {16384, 12288}};
+
+    for (const auto & [value, score] : scores) {
         HistoryTestAccess::pawn(*s, m) = value;
         History::HistoryHeuristics hh;
         History::fetchHistory(s.get(), m, 0, hh, threats);
@@ -303,7 +305,7 @@ TEST(QuietHistory, PawnHistoryChangesOrderingButNotSearchHistory) {
         MoveList moves;
         moves.Add(m);
         MoveEval::sortMoves(s.get(), moves, Move{}, 0, threats);
-        EXPECT_EQ(moves[0].m_score, value * 932 / 1024);
+        EXPECT_EQ(moves[0].m_score, score);
     }
 }
 
