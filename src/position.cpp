@@ -257,7 +257,7 @@ bool Position::MakeMove(Move mv)
     undo.m_castlings = m_castlings;
     undo.m_ep = m_ep;
     undo.m_fifty = m_fifty;
-    undo.m_hash = Hash();
+    undo.m_hash = repetitionHash();
     undo.m_mv = mv;
     undo.m_inCheck = -1;
 
@@ -556,7 +556,7 @@ void Position::MakeNullMove()
     undo.m_castlings = m_castlings;
     undo.m_ep = m_ep;
     undo.m_fifty = m_fifty;
-    undo.m_hash = Hash();
+    undo.m_hash = repetitionHash();
     undo.m_mv = 0;
     undo.m_inCheck = -1;
 
@@ -883,6 +883,23 @@ void Position::Remove(FLD f, DirtyThreats * threats)
     --m_count[p];
 }
 
+//
+//  Tells if a pawn can take en passant without leaving its king in check
+//
+
+bool Position::canTakeEnPassant() const {
+    U64 takers = BB_PAWN_ATTACKS[m_ep][m_side ^ 1] & Bits(PW | m_side);
+
+    while (takers) {
+        const U64 after = BitsAll() ^ BB_SINGLE[PopLSB(takers)] ^ BB_SINGLE[m_ep] ^ BB_SINGLE[m_ep + 8 - 16 * m_side];
+
+        if (!(GetAttacks(King(m_side), m_side ^ 1, after) & after))
+            return true;
+    }
+
+    return false;
+}
+
 int Position::Repetitions() const
 {
     int r = 1;
@@ -918,6 +935,15 @@ bool Position::isDrawByRepetition() const
 
     for (int i = m_undoSize - 1; i >= 0; --i) {
 
+        auto mv = m_undos[i].m_mv;
+
+        //
+        //  A position from before a null move doesn't count
+        //
+
+        if (mv == 0)
+            break;
+
         if (m_undos[i].m_hash == hash0) {
 
             //
@@ -934,11 +960,6 @@ bool Position::isDrawByRepetition() const
             if (++seen >= 2)
                 return true;
         }
-
-        auto mv = m_undos[i].m_mv;
-
-        if (mv == 0)
-            break;
 
         if (mv.Captured())
             break;

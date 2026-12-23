@@ -172,6 +172,8 @@ public:
 
     FORCE_INLINE U64 Hash() const { return m_hash ^ s_hashSide[m_side] ^ s_hashCastlings[m_castlings] ^ s_hashEP[m_ep]; }
 
+    FORCE_INLINE U64 repetitionHash() const { return m_ep == NF || canTakeEnPassant() ? Hash() : Hash() ^ s_hashEP[m_ep] ^ s_hashEP[NF]; } // an en passant square counts only if a pawn can take there
+
     FORCE_INLINE U64 HashAfter(Move mv) const {
         const FLD   from      = mv.From();
         const FLD   to        = mv.To();
@@ -241,6 +243,7 @@ private:
     HOT_FUNCTION void Remove(FLD f, DirtyThreats * threats = nullptr);
     void MovePiece(PIECE p, FLD from, FLD to, DirtyThreats * threats = nullptr);
     void updateCorrectionHashes(PIECE p, FLD f);
+    bool canTakeEnPassant() const;
 
     template <bool Discovered = true>
     HOT_FUNCTION void updateThreats(PIECE p, bool placing, FLD f, DirtyThreats * threats, U64 moveMask = ~0ull) const;
