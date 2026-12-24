@@ -130,6 +130,7 @@ public:
 private:
     void startWorkerThreads(Time time);
     void stopWorkerThreads();
+    void pickBestThread();
     void lazySmpSearcher();
     void indicateWorkersStop();
 #if defined (SYZYGY_SUPPORT)
@@ -146,6 +147,7 @@ private:
         return 0;
     }
     bool ProbeHash(TEntry & hentry, U64 hash);
+    Move ponderFromHash(Move best);
     HOT_FUNCTION int correctionValue(int ply) const;
     EVAL correctedStaticEval(EVAL eval, int ply) const;
     HOT_FUNCTION void updateCorrectionHistory(int ply, int bonus);
@@ -179,7 +181,7 @@ private:
         prefetch(&nonPawnCorrection(side, WHITE));
         prefetch(&nonPawnCorrection(side, BLACK));
     }
-    void printPV(const Position& pos, int iter, int selDepth, EVAL score, const Move* pv, int pvSize, Move mv, uint64_t sumNodes, uint64_t sumHits, uint64_t nps);
+    void printPV(const Position& pos, int iter, int selDepth, EVAL score, U8 type, const Move* pv, int pvSize, Move mv, uint64_t sumNodes, uint64_t sumHits, uint64_t nps);
     HOT_FUNCTION bool isDraw();
 
     HOT_FUNCTION bool checkLimits();
@@ -254,7 +256,7 @@ private:
     std::unique_ptr<SearchThread[]> m_threads;
     HelperSearch * m_threadParams;
     std::condition_variable m_lazycv;
-    volatile int m_lazyDepth;
+    std::atomic<int> m_lazyDepth;
     volatile bool m_smpThreadExit;
     volatile bool m_stopRequested;
     bool m_lazyPonder;
@@ -273,6 +275,10 @@ private:
     int m_level;
     bool m_ponderHit;
     EVAL m_score;
+    EVAL m_pvScore;                     // score, bound, depth and seldepth of the root search that gave m_pvPrev
+    U8 m_pvType;
+    int m_pvDepth;
+    int m_pvSelDepth;
     Move m_best,
          m_ponder;
     NODES m_rootMoveNodes[64][64];

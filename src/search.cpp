@@ -117,6 +117,10 @@ Search::Search(bool ownHistories) :
     m_level(DEFAULT_LEVEL),
     m_ponderHit(false),
     m_score(-CHECKMATE_SCORE),
+    m_pvScore(DRAW_SCORE),
+    m_pvType(HASH_EXACT),
+    m_pvDepth(0),
+    m_pvSelDepth(0),
     m_best(0),
     m_ponder(0)
 {
@@ -1153,7 +1157,7 @@ bool Search::isGameOver(Position & pos, std::string & result, std::string & comm
     return false;
 }
 
-void Search::printPV(const Position& pos, int iter, int selDepth, EVAL score, const Move* pv, int pvSize, Move mv, uint64_t sumNodes, uint64_t sumHits, uint64_t nps)
+void Search::printPV(const Position& pos, int iter, int selDepth, EVAL score, U8 type, const Move* pv, int pvSize, Move mv, uint64_t sumNodes, uint64_t sumHits, uint64_t nps)
 {
     auto dt = GetProcTime() - m_t0;
 
@@ -1163,6 +1167,11 @@ void Search::printPV(const Position& pos, int iter, int selDepth, EVAL score, co
         std::cout << " score mate" << ((score >= 0) ? " " : " -") << ((CHECKMATE_SCORE - abs(score)) / 2) + 1;
     else
         std::cout << " score cp " << score;
+
+    if (type == HASH_BETA)
+        std::cout << " lowerbound";
+    else if (type == HASH_ALPHA)
+        std::cout << " upperbound";
 
     std::cout << " time " << dt;
     std::cout << " nodes " << sumNodes;
@@ -1186,6 +1195,36 @@ void Search::printPV(const Position& pos, int iter, int selDepth, EVAL score, co
 bool Search::ProbeHash(TEntry & hentry, U64 hash)
 {
     return TTable::instance().retrieve(hash, hentry);
+}
+
+//
+//  The reply the transposition table holds for the position after the best move, if it is legal there
+//
+
+Move Search::ponderFromHash(Move best) {
+    Move ponder{};
+
+    if (!m_position.MakeMove(best))
+        return ponder;
+
+    TEntry hentry;
+
+    if (!isDraw() && ProbeHash(hentry, m_position.Hash()) && hentry.move) {
+        MoveList mvlist;
+        GenAllMoves(m_position, mvlist);
+
+        for (size_t i = 0; i < mvlist.Size(); ++i) {
+            if (mvlist[i].m_mv == hentry.move && m_position.MakeMove(hentry.move)) {
+                m_position.UnmakeMove();
+                ponder = hentry.move;
+                break;
+            }
+        }
+    }
+
+    m_position.UnmakeMove();
+
+    return ponder;
 }
 
 #if defined (SYZYGY_SUPPORT)
@@ -1480,7 +1519,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
 
             if (!(m_flags & MODE_SILENT)) {
                 auto dt = GetProcTime() - m_t0;
-                printPV(m_position, 1, 1, tbScore, m_pv[0], 0, bestTb, m_nodes, m_tbHits, dt ? 1000 * m_nodes / dt : 1000 * m_nodes);
+                printPV(m_position, 1, 1, tbScore, HASH_EXACT, m_pv[0], 0, bestTb, m_nodes, m_tbHits, dt ? 1000 * m_nodes / dt : 1000 * m_nodes);
             }
 
             printBestMove(this, m_position, bestTb, m_ponder);
@@ -1495,7 +1534,11 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     //  Perform search for a best move
     //
 
-    m_score = DRAW_SCORE;
+    m_score      = DRAW_SCORE;
+    m_pvScore    = DRAW_SCORE;
+    m_pvType     = HASH_EXACT;
+    m_pvDepth    = 0;
+    m_pvSelDepth = 0;
     auto maxDepth = m_level == MAX_LEVEL ? MAX_PLY : ((MAX_PLY * m_level) / MAX_LEVEL);
 
     //
@@ -1539,6 +1582,11 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
                 memcpy(m_pvSizePrev, m_pvSize, sizeof(m_pvSize));
 
                 m_ponder = (m_pvSize[0] > 1 && m_pv[0][1]) ? m_pv[0][1] : Move{};
+
+                m_pvScore    = score;
+                m_pvType     = score <= alpha ? HASH_ALPHA : (score >= beta ? HASH_BETA : HASH_EXACT);
+                m_pvDepth    = m_depth;
+                m_pvSelDepth = m_selDepth;
             }
 
             aspiration += 2 + aspiration * 479 / 1024;
@@ -1582,7 +1630,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         }
 
         if (!(m_flags & MODE_SILENT) && m_principalSearcher)
-            printPV(m_position, m_depth, m_selDepth, m_score, m_pv[0], m_pvSize[0], m_best, sumNodes, sumHits, nps);
+            printPV(m_position, m_pvDepth, m_pvSelDepth, m_pvScore, m_pvType, m_pvPrev[0], m_pvSizePrev[0], m_best, sumNodes, sumHits, nps);
 
         //
         //  Check time limits
@@ -1650,6 +1698,54 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     //  Stop worker threads if necessary
     //
 
+    pickBestThread();
+
+    //
+    //  Take the move to ponder on from the transposition table when the pv ends at the best move
+    //
+
+    if (!(m_flags & MODE_SILENT) && m_principalSearcher && m_best && !m_ponder && m_pvSizePrev[0] <= 1) {
+        m_ponder = ponderFromHash(m_best);
+
+        if (m_ponder) {
+            m_pvPrev[0][0]  = m_best;
+            m_pvPrev[0][1]  = m_ponder;
+            m_pvSizePrev[0] = 2;
+        }
+    }
+
+    //
+    //  Report the played move with its pv, and the score, bound, depth and seldepth of the root search that gave that pv
+    //
+
+    if (m_thc) {
+        sumUp();
+        printPV(m_position, m_pvDepth, m_pvSelDepth, m_pvScore, m_pvType, m_pvPrev[0], m_pvSizePrev[0], m_best, sumNodes, sumHits, nps);
+    }
+
+    //
+    //  In case we are pondering, wait until stop/ponderhit is issued
+    //
+
+    waitUntilCompletion();
+    m_ponderHit = false;
+
+    if (!(m_flags & MODE_SILENT) && m_principalSearcher) {
+        if (!m_thc) {
+            sumUp();
+            printPV(m_position, m_pvDepth, m_pvSelDepth, m_pvScore, m_pvType, m_pvPrev[0], m_pvSizePrev[0], m_best, sumNodes, sumHits, nps);
+        }
+        printBestMove(this, m_position, m_best, m_ponder);
+    }
+
+    return m_nodes;
+}
+
+//
+//  Stop the worker threads, then play the voted move with the pv and the record of its most authoritative voter
+//
+
+void Search::pickBestThread() {
     if (m_thc) {
         stopWorkerThreads();
 
@@ -1658,11 +1754,15 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //
 
         typedef struct tagStat {
-            tagStat(Move p, EVAL s, int d, int sd, const Move* pv_, int pvSize_) {
+            tagStat(Move p, EVAL s, int d, int sd, const Move* pv_, int pvSize_, EVAL pvScore_, U8 pvType_, int pvDepth_, int pvSelDepth_) {
                 ponder = p;
                 score = s;
                 depth = d;
                 selDepth = sd;
+                pvScore = pvScore_;
+                pvType = pvType_;
+                pvDepth = pvDepth_;
+                pvSelDepth = pvSelDepth_;
                 pvSize = pvSize_;
                 memcpy(pv, pv_, pvSize * sizeof(Move));
             }
@@ -1671,12 +1771,20 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
                 score = 0;
                 depth = 0;
                 selDepth = 0;
+                pvScore = 0;
+                pvType = HASH_EXACT;
+                pvDepth = 0;
+                pvSelDepth = 0;
                 pvSize = 0;
             }
             Move ponder;
             EVAL score;
             int depth;
             int selDepth;
+            EVAL pvScore;
+            U8 pvType;
+            int pvDepth;
+            int pvSelDepth;
             Move pv[MAX_PLY];
             int  pvSize;
         }Stat;
@@ -1718,7 +1826,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         std::map<Move, std::pair<int64_t, Stat>> votes;
 
         if (m_best)
-            votes[m_best] = std::make_pair(voteWeight(m_score, m_depth), Stat{ m_ponder, m_score, m_depth, m_selDepth, m_pvPrev[0], m_pvSizePrev[0] });
+            votes[m_best] = std::make_pair(voteWeight(m_score, m_depth), Stat{ m_ponder, m_score, m_depth, m_selDepth, m_pvPrev[0], m_pvSizePrev[0], m_pvScore, m_pvType, m_pvDepth, m_pvSelDepth });
 
         for (unsigned int i = 0; i < m_thc; ++i) {
             auto & worker = m_threadParams[i];
@@ -1729,7 +1837,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             auto & vote = votes[worker.m_best];
             vote.first += voteWeight(worker.m_score, worker.m_depth);
 
-            Stat workerStat{ worker.m_ponder, worker.m_score, worker.m_depth, worker.m_selDepth, worker.m_pvPrev[0], worker.m_pvSizePrev[0] };
+            Stat workerStat{ worker.m_ponder, worker.m_score, worker.m_depth, worker.m_selDepth, worker.m_pvPrev[0], worker.m_pvSizePrev[0], worker.m_pvScore, worker.m_pvType, worker.m_pvDepth, worker.m_pvSelDepth };
 
             if (moreAuthoritative(workerStat, vote.second))
                 vote.second = workerStat;
@@ -1778,28 +1886,13 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             m_selDepth = best->selDepth;
             m_pvSizePrev[0] = best->pvSize;
             memcpy(m_pvPrev[0], best->pv, best->pvSize * sizeof(Move));
+
+            m_pvScore    = best->pvScore;
+            m_pvType     = best->pvType;
+            m_pvDepth    = best->pvDepth;
+            m_pvSelDepth = best->pvSelDepth;
         }
-
-        sumUp();
-        printPV(m_position, m_depth, m_selDepth, m_score, m_pvPrev[0], m_pvSizePrev[0], m_best, sumNodes, sumHits, nps);
     }
-
-    //
-    //  In case we are pondering, wait until stop/ponderhit is issued
-    //
-
-    waitUntilCompletion();
-    m_ponderHit = false;
-
-    if (!(m_flags & MODE_SILENT) && m_principalSearcher) {
-        if (!m_thc) {
-            sumUp();
-            printPV(m_position, m_depth, m_selDepth, m_score, m_pv[0], m_pvSize[0], m_best, sumNodes, sumHits, nps);
-        }
-        printBestMove(this, m_position, m_best, m_ponder);
-    }
-
-    return m_nodes;
 }
 
 void Search::setPonderHit()
