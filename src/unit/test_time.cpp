@@ -28,7 +28,7 @@
 TEST(TimeManagement, IncrementGame) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "btime", "1000", "winc", "100"}, true, 16));
-    EXPECT_TRUE(time.isFischer());
+    EXPECT_TRUE(time.isIncremental());
     EXPECT_EQ(343u, time.getSoftLimit());
     EXPECT_EQ(2355u, time.getHardLimit());
 
@@ -105,7 +105,7 @@ TEST(TimeManagement, IncrementValues) {
 
     // An increment below zero is none
     ASSERT_TRUE(time.parseTime({"go", "btime", "9850", "binc", "-1"}, false, 17));
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
     EXPECT_EQ(750u, time.getHardLimit());
 
     // The largest one and anything beyond it are the same
@@ -126,7 +126,7 @@ TEST(TimeManagement, MissingValueIsSkipped) {
     for (const auto & line : lines) {
         Time time;
         ASSERT_TRUE(time.parseTime(line, true, 16));
-        EXPECT_FALSE(time.isFischer());
+        EXPECT_FALSE(time.isIncremental());
         EXPECT_EQ(750u, time.getHardLimit());
     }
 
@@ -183,7 +183,7 @@ TEST(TimeManagement, LowClockKeepsHalf) {
 TEST(TimeManagement, OtherControlsKeepTheirLimits) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850"}, true, 16));
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
     EXPECT_EQ(125u, time.getSoftLimit());
     EXPECT_EQ(750u, time.getHardLimit());
 
@@ -192,31 +192,31 @@ TEST(TimeManagement, OtherControlsKeepTheirLimits) {
     EXPECT_EQ(187u, time.getSoftLimit());
 
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "movestogo", "20"}, true, 16));
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
     EXPECT_EQ(402u, time.getSoftLimit());
     EXPECT_EQ(805u, time.getHardLimit());
 
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "movetime", "500"}, true, 16));
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
     EXPECT_EQ(500u, time.getSoftLimit());
     EXPECT_EQ(500u, time.getHardLimit());
 }
 
-TEST(TimeManagement, OnlyATimeLimitIsFischer) {
+TEST(TimeManagement, OnlyATimeLimitIsIncremental) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "depth", "8"}, true));
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
 
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "nodes", "1000"}, true));
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
 
     ASSERT_TRUE(time.parseTime({"go", "infinite"}, true));
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
 
     ASSERT_TRUE(time.parseTime({"go", "ponder", "wtime", "9850", "winc", "100"}, true));
-    EXPECT_TRUE(time.isFischer());
+    EXPECT_TRUE(time.isIncremental());
     time.setPonderMode(true);
-    EXPECT_FALSE(time.isFischer());
+    EXPECT_FALSE(time.isIncremental());
 }
 
 TEST(TimeManagement, HardLimitEndsTheMove) {

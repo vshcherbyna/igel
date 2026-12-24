@@ -1662,12 +1662,12 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             bestMoveShare = static_cast<int>(1000 * bestMoveNodes / std::max<NODES>(m_nodes, 1));
         }
 
-        const auto fischer = m_time.isIncremental();
-        const auto factor  = timeFactor.update(m_score, bestMoveStability, m_bestMoveChanges, bestMoveShare);
-        U64 softLimit      = m_time.getSoftLimit();
-        m_bestMoveChanges  = 0;
+        const auto incremental = m_time.isIncremental();
+        const auto factor      = timeFactor.update(m_score, bestMoveStability, m_bestMoveChanges, bestMoveShare);
+        U64 softLimit          = m_time.getSoftLimit();
+        m_bestMoveChanges      = 0;
 
-        if (fischer)
+        if (incremental)
             softLimit = static_cast<U64>(std::ceil(softLimit * factor));
         else {
             softLimit = softLimit * (130 - 5 * std::min(bestMoveStability, 10)) / 100;
@@ -1690,7 +1690,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //  Past half of the time only every fourth iteration goes deeper
         //
 
-        deepen = !fischer || 2 * dt <= softLimit || ++lateIterations % 4 == 0;
+        deepen = !incremental || 2 * dt <= softLimit || ++lateIterations % 4 == 0;
     }
 
     //
