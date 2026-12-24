@@ -19,8 +19,28 @@
 
 #include "time.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 
-Time::Time() : m_movesPlayed(0)
+//
+//  Reads the ms after a keyword
+//
+
+static U32 readTime(const std::vector<std::string> & cmdline, size_t & i) {
+    if (i + 1 >= cmdline.size())
+        return 0;
+
+    char * end      = nullptr;
+    const auto text = cmdline[i + 1].c_str();
+    const auto time = std::strtoll(text, &end, 10);
+
+    if (end != text)
+        ++i;
+
+    return static_cast<U32>(std::clamp<long long>(time, 0, INT32_MAX));
+}
+
+Time::Time() : m_movesPlayed(0), m_gameScale(0)
 {
     reset();
 }
@@ -33,16 +53,16 @@ Time & Time::instance()
 
 void Time::reset()
 {
-    m_incrementBase = 0;
-    m_softLimit     = 1000;
-    m_hardLimit     = 1000;
+    m_softLimit = 1000;
+    m_hardLimit = 1000;
 
-    m_infinite  = false;
-    m_movetime  = 0;
-    m_increment = 0;
-    m_moves     = 0;
-    m_depth     = 0;
-    m_nodes     = 0;
+    m_infinite    = false;
+    m_incremental = false;
+    m_movetime    = 0;
+    m_increment   = 0;
+    m_moves       = 0;
+    m_depth       = 0;
+    m_nodes       = 0;
 
     m_remainingTime      = 0;
     m_remainingEnemyTime = 0;
@@ -53,9 +73,10 @@ void Time::reset()
 void Time::onNewGame()
 {
     m_movesPlayed = 0;
+    m_gameScale   = 0;
 }
 
-bool Time::parseTime(const std::vector<std::string> & cmdline, bool whiteSide)
+bool Time::parseTime(const std::vector<std::string> & cmdline, bool whiteSide, int ply)
 {
     reset();
 
@@ -96,33 +117,19 @@ bool Time::parseTime(const std::vector<std::string> & cmdline, bool whiteSide)
             m_moves = atoi(cmdline[i + 1].c_str());
             ++i;
         }
-        else if (cmdline[i] == "wtime")
+        else if (cmdline[i] == "wtime" || cmdline[i] == "btime")
         {
-            if (whiteSide)
-                m_remainingTime = atoi(cmdline[i + 1].c_str());
-            else
-                m_remainingEnemyTime = atoi(cmdline[i + 1].c_str());
-            ++i;
-        }
-        else if (cmdline[i] == "btime")
-        {
-            if (!whiteSide)
-                m_remainingTime = atoi(cmdline[i + 1].c_str());
-            else
-                m_remainingEnemyTime = atoi(cmdline[i + 1].c_str());
-            ++i;
+            auto & clock = (cmdline[i] == "wtime") == whiteSide ? m_remainingTime : m_remainingEnemyTime;
+            clock        = readTime(cmdline, i);
         }
         else if ((cmdline[i] == "winc" && whiteSide) || (cmdline[i] == "binc" && !whiteSide))
-        {
-            m_increment = atoi(cmdline[i + 1].c_str());
-            ++i;
-        }
+            m_increment = readTime(cmdline, i);
     }
 
-    return evaluate();
+    return evaluate(ply);
 }
 
-bool Time::evaluate()
+bool Time::evaluate(int ply)
 {
     //
     //  Absolute time control per move
@@ -138,6 +145,8 @@ bool Time::evaluate()
 
     if (m_remainingTime > 200)
         m_remainingTime -= 100; // allocate some reserve
+    else if (m_increment && !m_moves)
+        m_remainingTime /= 2;
 
     //
     //  Fixed time per number of moves
@@ -160,18 +169,49 @@ bool Time::evaluate()
     //  Normal time control
     //
 
-    auto bonus  = m_increment ? getEnemyLowTimeBonus() : 0;
-    m_hardLimit = (m_remainingTime / 13) + (m_increment / 2) + bonus;
-    m_softLimit = m_increment ? (m_hardLimit / 4) : (m_hardLimit / 6);
-
-    if (m_increment)
-        m_incrementBase = m_softLimit;
+    if (m_increment && getTimeMode() == TimeControl::TimeLimit)
+        setIncrementLimits(ply);
+    else {
+        m_hardLimit = m_remainingTime / 13;
+        m_softLimit = m_hardLimit / 6;
+    }
 
     return true;
 }
 
+void Time::setIncrementLimits(int ply) {
+
+    //
+    //  Share out the clock and the increments of up to 50 more moves, less 10 ms of overhead for each
+    //
+
+    const double clock    = m_remainingTime;
+    const int    moves    = clock < 1000 ? static_cast<int>(clock * 0.05) : 50;
+    const double timeLeft = std::max(1.0, clock + m_increment * (moves - 1.0) - 10.0 * (moves + 2));
+
+    if (m_gameScale <= 0)
+        m_gameScale = 0.3272 * std::log10(timeLeft) - 0.4141;
+
+    //
+    //  The share of a move grows with the ply
+    //
+
+    const double logClock = std::log10(std::max(1.0, clock) / 1000);
+    const double growth   = std::min(0.0029869 + 0.00033554 * logClock, 0.004905);
+    const double share    = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * growth, 0.19404 * clock / timeLeft);
+    const double room     = std::min(std::max(3.3744 + 3.0608 * logClock, 3.1441) + ply / 12.352, 6.873);
+    const double soft     = std::max(1.0, share * m_gameScale * timeLeft);
+
+    m_incremental = true;
+    m_softLimit   = static_cast<U32>(soft + 0.5);
+    m_hardLimit   = static_cast<U32>(std::max(soft, std::min(0.8097 * clock - 10, room * soft)) + 0.5);
+}
+
 void Time::adjust(EVAL score, int depth)
 {
+    if (m_incremental)
+        return;
+
     //
     //  Ignore shallow depth
     //
@@ -187,7 +227,7 @@ void Time::adjust(EVAL score, int depth)
 
     if (m_prevScore > score) {
         m_softLimit  = static_cast<U32>(m_softLimit * std::min(1.0 + static_cast<double>(static_cast<double>(m_prevScore) - static_cast<double>(score)) / 80.0, 1.5));
-        m_softLimit  = std::min(static_cast<int>(m_softLimit), static_cast<int>(m_hardLimit));
+        m_softLimit  = std::min(m_softLimit, m_hardLimit);
     }
 
     m_prevScore = score;
@@ -198,17 +238,8 @@ void Time::resetAdjustment()
     m_prevScore = DRAW_SCORE;
 }
 
-U32 Time::getSoftLimit(int stability, int bestMoveShare, EVAL recentDrop) const
+U32 Time::getSoftLimit()
 {
-    //
-    // Stable move can recover from earlier score drops
-    //
-
-    if (m_incrementBase && stability >= 5 && bestMoveShare >= 900) {
-        const double factor = 1.0 + std::clamp(recentDrop, 0, 40) / 80.0;
-        return std::min(m_softLimit, static_cast<U32>(m_incrementBase * factor));
-    }
-
     return m_softLimit;
 }
 
@@ -239,6 +270,14 @@ Time::TimeControl Time::getTimeMode()
         return TimeControl::NodesLimit;
 
     return TimeControl::TimeLimit;
+}
+
+bool Time::isIncremental() {
+    return m_incremental && getTimeMode() == TimeControl::TimeLimit;
+}
+
+bool Time::isOver(U32 elapsed, U64 softLimit) {
+    return getTimeMode() == TimeControl::TimeLimit && (elapsed >= softLimit || (m_incremental && elapsed >= m_hardLimit));
 }
 
 void Time::setPonderMode(bool ponder)
@@ -274,4 +313,35 @@ U32 Time::getMiddleGameTimeBonus(U32 remainingTime, U32 hardLimit)
         hardLimit = static_cast<U32>(hardLimit * 1.50);
 
     return std::min(hardLimit, remainingTime);
+}
+
+void TimeFactor::start() {
+    m_prevAverage   = m_average;
+    m_prevReduction = m_reduction;
+    m_changes       = 0;
+    m_iterations    = 0;
+}
+
+double TimeFactor::update(EVAL score, int stability, int bestMoveChanges, int bestMoveShare) {
+    if (!m_iterations) {
+        m_average = score;
+        std::fill_n(m_scores, 4, score);
+    }
+
+    m_changes   = m_changes / 2 + bestMoveChanges;
+    m_reduction = std::clamp(0.25418 + 0.077585 * stability, 0.629, 1.544);
+
+    //
+    //  More time when the score falls or the best move changes, less when the best move is old or took nearly all nodes
+    //
+
+    const double falling     = std::clamp(0.1148 + 0.023 * (m_prevAverage - score) + 0.011 * (m_scores[m_iterations % 4] - score), 0.576, 1.728);
+    const double instability = 1.077 + 2.229 * m_changes;
+    const double reduction   = (1.468 + m_prevReduction) / (2.284 * m_reduction);
+    const double effort      = std::min(1.64225 - 0.00088819 * bestMoveShare, 0.838);
+
+    m_average                    = (m_average + score) / 2;
+    m_scores[m_iterations++ % 4] = score;
+
+    return falling * instability * reduction * effort;
 }

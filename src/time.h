@@ -43,27 +43,30 @@ public:
     void onNewGame();
     void adjust(EVAL score, int depth);
     void resetAdjustment();
-    bool parseTime(const std::vector<std::string> & cmdline, bool whiteSide);
+    bool parseTime(const std::vector<std::string> & cmdline, bool whiteSide, int ply = 0);
     TimeControl getTimeMode();
+    bool isIncremental();
+    bool isOver(U32 elapsed, U64 softLimit);
     void setPonderMode(bool ponder);
-    U32 getSoftLimit(int stability, int bestMoveShare, EVAL recentDrop) const;
+    U32 getSoftLimit();
     U32 getHardLimit();
     U32 getDepthLimit();
     U32 getNodesLimit();
 
 private:
     void reset();
-    bool evaluate();
+    bool evaluate(int ply);
+    void setIncrementLimits(int ply);
     U32 getEnemyLowTimeBonus();
     U32 getMiddleGameTimeBonus(U32 remainingTime, U32 hardLimit);
 
 private:
-    U32 m_incrementBase;
     U32 m_softLimit;
     U32 m_hardLimit;
 
 private:
     bool m_infinite;
+    bool m_incremental;
     U32 m_movetime,
         m_increment,
         m_moves,
@@ -76,6 +79,27 @@ private:
     bool m_onPv;
     EVAL m_prevScore;
     U32  m_movesPlayed;
+    double m_gameScale;
+};
+
+//
+//  How much of the soft limit a move gets, from the iterations it has finished
+//
+
+class TimeFactor
+{
+public:
+    void start();
+    double update(EVAL score, int stability, int bestMoveChanges, int bestMoveShare);
+
+private:
+    double m_average       = CHECKMATE_SCORE;
+    double m_prevAverage   = CHECKMATE_SCORE;
+    double m_reduction     = 0.85;
+    double m_prevReduction = 0.85;
+    double m_changes       = 0;
+    EVAL   m_scores[4]     = {};
+    int    m_iterations    = 0;
 };
 
 #endif // TIME_H
