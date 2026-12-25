@@ -197,8 +197,8 @@ void Time::setIncrementLimits(int ply) {
     //
 
     const double logClock = std::log10(std::max(1.0, clock) / 1000);
-    const double growth   = std::min(0.0029869 + 0.00033554 * logClock, 0.004905);
-    const double share    = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * growth, 0.19404 * clock / timeLeft);
+    const double growth   = std::min(0.0034926 + 0.00033554 * logClock, 0.004905);
+    const double share    = std::min(0.012378 + std::pow(ply + 3.22713, 0.46866) * growth, 0.19379 * clock / timeLeft);
     const double room     = std::min(std::max(3.3744 + 3.0608 * logClock, 3.1441) + ply / 12.352, 6.873);
     const double soft     = std::max(1.0, share * m_gameScale * timeLeft);
 
@@ -329,16 +329,16 @@ double TimeFactor::update(EVAL score, int stability, int bestMoveChanges, int be
     }
 
     m_changes   = m_changes / 2 + bestMoveChanges;
-    m_reduction = std::clamp(0.25418 + 0.077585 * stability, 0.629, 1.544);
+    m_reduction = std::clamp(0.25418 + 0.078438 * stability, 0.631, 1.544);
 
     //
     //  More time when the score falls or the best move changes, less when the best move is old or took nearly all nodes
     //
 
-    const double falling     = std::clamp(0.1148 + 0.023 * (m_prevAverage - score) + 0.011 * (m_scores[m_iterations % 4] - score), 0.576, 1.728);
-    const double instability = 1.077 + 2.229 * m_changes;
+    const double falling     = std::clamp(0.0852 + 0.02656 * (m_prevAverage - score) + 0.01184 * (m_scores[m_iterations % 4] - score), 0.56, 1.621);
+    const double instability = 1.077 + 2.248 * m_changes;
     const double reduction   = (1.468 + m_prevReduction) / (2.284 * m_reduction);
-    const double effort      = std::min(1.64225 - 0.00088819 * bestMoveShare, 0.838);
+    const double effort      = std::min(1.68291 - 0.00087076 * bestMoveShare, 0.844);
 
     m_average                    = (m_average + score) / 2;
     m_scores[m_iterations++ % 4] = score;
