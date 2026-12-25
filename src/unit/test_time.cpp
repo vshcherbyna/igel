@@ -29,29 +29,29 @@ TEST(TimeManagement, IncrementGame) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "btime", "1000", "winc", "100"}, true, 16));
     EXPECT_TRUE(time.isIncremental());
-    EXPECT_EQ(343u, time.getSoftLimit());
-    EXPECT_EQ(2355u, time.getHardLimit());
+    EXPECT_EQ(370u, time.getSoftLimit());
+    EXPECT_EQ(2543u, time.getHardLimit());
 
     // Score drops act through TimeFactor
     time.adjust(100, 7);
     time.adjust(60, 8);
-    EXPECT_EQ(343u, time.getSoftLimit());
+    EXPECT_EQ(370u, time.getSoftLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "btime", "60000", "binc", "600"}, false, 17));
-    EXPECT_EQ(2865u, time.getSoftLimit());
-    EXPECT_EQ(19689u, time.getHardLimit());
+    EXPECT_EQ(3086u, time.getSoftLimit());
+    EXPECT_EQ(21210u, time.getHardLimit());
 }
 
 TEST(TimeManagement, FirstClockOfAGameSetsItsScale) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "2000", "winc", "100"}, true, 80));
-    EXPECT_EQ(190u, time.getSoftLimit());
+    EXPECT_EQ(211u, time.getSoftLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "winc", "100"}, true, 16));
     ASSERT_TRUE(time.parseTime({"go", "wtime", "2000", "winc", "100"}, true, 80));
-    EXPECT_EQ(217u, time.getSoftLimit());
+    EXPECT_EQ(241u, time.getSoftLimit());
 }
 
 TEST(TimeManagement, FixedLimitsLeaveTheScaleAlone) {
@@ -59,7 +59,7 @@ TEST(TimeManagement, FixedLimitsLeaveTheScaleAlone) {
         Time time;
         ASSERT_TRUE(time.parseTime({"go", "wtime", "2000", "winc", "100", limit, "1"}, true, 16));
         ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "winc", "100"}, true, 16));
-        EXPECT_EQ(343u, time.getSoftLimit());
+        EXPECT_EQ(370u, time.getSoftLimit());
     }
 }
 
@@ -111,11 +111,11 @@ TEST(TimeManagement, IncrementValues) {
     // The largest one and anything beyond it are the same
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "winc", "2147483647"}, true, 16));
-    EXPECT_EQ(6132u, time.getSoftLimit());
+    EXPECT_EQ(5967u, time.getSoftLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "winc", "99999999999999999999"}, true, 16));
-    EXPECT_EQ(6132u, time.getSoftLimit());
+    EXPECT_EQ(5967u, time.getSoftLimit());
 }
 
 TEST(TimeManagement, MissingValueIsSkipped) {
@@ -174,7 +174,7 @@ TEST(TimeManagement, LowClockKeepsHalf) {
     EXPECT_EQ(71u, time.getHardLimit());
 
     ASSERT_TRUE(time.parseTime({"go", "wtime", "100", "winc", "100"}, true, 120));
-    EXPECT_EQ(26u, time.getHardLimit());
+    EXPECT_EQ(29u, time.getHardLimit());
 
     ASSERT_TRUE(time.parseTime({"go", "wtime", "150"}, true, 120));
     EXPECT_EQ(11u, time.getHardLimit());
@@ -281,9 +281,9 @@ TEST(TimeManagement, OnlyAPlayedMoveSetsTheScale) {
 
     ASSERT_TRUE(TTable::instance().setHashSize(16, 1));
 
-    EXPECT_EQ(343u, softLimitAfterPonder(false, true));
-    EXPECT_EQ(300u, softLimitAfterPonder(true, true));
-    EXPECT_EQ(300u, softLimitAfterPonder(true, false));
+    EXPECT_EQ(370u, softLimitAfterPonder(false, true));
+    EXPECT_EQ(324u, softLimitAfterPonder(true, true));
+    EXPECT_EQ(324u, softLimitAfterPonder(true, false));
 }
 
 //
@@ -304,37 +304,37 @@ static TimeFactor secondMove() {
 TEST(TimeFactor, FirstMoveOfAGameGetsMore) {
     TimeFactor factor;
     factor.start();
-    EXPECT_NEAR(2.516345, factor.update(50, 0, 0, 0), 1e-5);
+    EXPECT_NEAR(2.225887, factor.update(50, 0, 0, 0), 1e-5);
 
     factor.start();
     factor.start(); // a search without a finished iteration changes nothing
-    EXPECT_NEAR(0.758811, factor.update(50, 0, 0, 0), 1e-5);
+    EXPECT_NEAR(0.697915, factor.update(50, 0, 0, 0), 1e-5);
 }
 
 TEST(TimeFactor, BestMove) {
-    EXPECT_NEAR(1.089909, secondMove().update(50, 0, 0, 900), 1e-5);
-    EXPECT_NEAR(0.444011, secondMove().update(50, 20, 0, 900), 1e-5);
-    EXPECT_NEAR(0.980736, secondMove().update(50, 0, 0, 1000), 1e-5);
+    EXPECT_NEAR(0.985062, secondMove().update(50, 0, 0, 900), 1e-5);
+    EXPECT_NEAR(0.424903, secondMove().update(50, 20, 0, 900), 1e-5);
+    EXPECT_NEAR(0.975043, secondMove().update(50, 0, 0, 1000), 1e-5);
 
     // A change counts half as much in each later iteration
     auto factor = secondMove();
-    EXPECT_NEAR(3.345627, factor.update(50, 0, 1, 900), 1e-5);
-    EXPECT_NEAR(2.217768, factor.update(50, 1, 0, 900), 1e-5);
-    EXPECT_NEAR(1.653839, factor.update(50, 2, 0, 900), 1e-5);
+    EXPECT_NEAR(2.973477, factor.update(50, 0, 1, 900), 1e-5);
+    EXPECT_NEAR(1.979269, factor.update(50, 1, 0, 900), 1e-5);
+    EXPECT_NEAR(1.482165, factor.update(50, 2, 0, 900), 1e-5);
 }
 
 TEST(TimeFactor, FallingScore) {
-    EXPECT_NEAR(1.522846, secondMove().update(20, 0, 0, 900), 1e-5);
+    EXPECT_NEAR(1.506935, secondMove().update(20, 0, 0, 900), 1e-5);
 
     auto factor = secondMove();
     for (int i = 0; i < 4; ++i)
-        EXPECT_NEAR(1.089909, factor.update(50, 0, 0, 900), 1e-5);
+        EXPECT_NEAR(0.985062, factor.update(50, 0, 0, 900), 1e-5);
 
-    EXPECT_NEAR(2.790622, factor.update(10, 0, 0, 900), 1e-5);
+    EXPECT_NEAR(2.729005, factor.update(10, 0, 0, 900), 1e-5);
 
     // Four iterations later only the fall since the last move is left
     for (int i = 0; i < 3; ++i)
         factor.update(10, 0, 0, 900);
 
-    EXPECT_NEAR(1.958053, factor.update(10, 0, 0, 900), 1e-5);
+    EXPECT_NEAR(1.952832, factor.update(10, 0, 0, 900), 1e-5);
 }
