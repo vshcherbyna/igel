@@ -118,6 +118,7 @@ public:
     unsigned int getThreadsCount();
     void setSyzygyDepth(int depth);
     void setPonderHit();
+    void waitForSearch() {std::unique_lock<std::mutex> lk(m_readyMutex);}
     void startPrincipalSearch(Time time, bool ponder);
     void stopPrincipalSearch();
     void isReady();
@@ -184,16 +185,17 @@ private:
     void printPV(const Position& pos, int iter, int selDepth, EVAL score, U8 type, const Move* pv, int pvSize, Move mv, uint64_t sumNodes, uint64_t sumHits, uint64_t nps);
     HOT_FUNCTION bool isDraw();
 
-    HOT_FUNCTION bool checkLimits();
+    FORCE_INLINE bool checkLimits();
     void releaseHelperThreads();
     void waitUntilCompletion();
+    void takePonderHit();
 
 private:
     NODES m_nodes;
     NODES m_tbHits;
     NODES m_limitCheck;
     U32 m_t0;
-    volatile U8 m_flags;
+    std::atomic<U8> m_flags;
     int m_depth;
     int m_syzygyDepth;
     int m_selDepth;
@@ -257,8 +259,8 @@ private:
     HelperSearch * m_threadParams;
     std::condition_variable m_lazycv;
     std::atomic<int> m_lazyDepth;
-    volatile bool m_smpThreadExit;
-    volatile bool m_stopRequested;
+    std::atomic<bool> m_smpThreadExit;
+    std::atomic<bool> m_stopRequested;
     bool m_lazyPonder;
     static constexpr int m_lmpDepth = 8;
     static constexpr int m_lmpPruningTable[2][9] =
@@ -273,7 +275,8 @@ private:
     static constexpr int m_fpHistoryLimit[]  = { 12308, 5432    };
     bool m_terminateSmp;
     int m_level;
-    bool m_ponderHit;
+    U32 m_hitTime;
+    std::atomic<bool> m_ponderHit;
     EVAL m_score;
     EVAL m_pvScore;                     // score, bound, depth and seldepth of the root search that gave m_pvPrev
     U8 m_pvType;
@@ -282,6 +285,8 @@ private:
     Move m_best,
          m_ponder;
     NODES m_rootMoveNodes[64][64];
+    int m_bestMoveChanges;
+    TimeFactor m_timeFactor;
 };
 
 struct HelperSearch : Search

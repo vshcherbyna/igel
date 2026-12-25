@@ -35,7 +35,7 @@
 #include <iostream>
 #include <sstream>
 
-const std::string VERSION = "3.9.11";
+const std::string VERSION = "3.9.12";
 #if defined(PURE_HCE)
 const std::string PROGRAM_NAME = "Igel HCE";
 #else
@@ -162,6 +162,7 @@ void Uci::onUci()
 
 void Uci::onUciNewGame()
 {
+    m_searcher.stopAndWait();
     m_searcher.setInitial();
 
     TTable::instance().clearHash(m_searcher.getThreadsCount());
@@ -176,9 +177,10 @@ void Uci::onUciNewGame()
 
 void Uci::onGo(commandParams params)
 {
-    auto & time = Time::instance();
+    m_searcher.waitForSearch();
+    auto time = Time::instance();
 
-    if (!time.parseTime(params, m_searcher.m_position.Side() == WHITE)) {
+    if (!time.parseTime(params, m_searcher.m_position.Side() == WHITE, m_searcher.m_position.Ply())) {
         std::cout << "Fatal error: invalid parameters for go command" << std::endl;
         return;
     }

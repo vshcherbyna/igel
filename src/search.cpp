@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <new>
@@ -115,6 +116,7 @@ Search::Search(bool ownHistories) :
     m_lazyPonder(false),
     m_terminateSmp(false),
     m_level(DEFAULT_LEVEL),
+    m_hitTime(0),
     m_ponderHit(false),
     m_score(-CHECKMATE_SCORE),
     m_pvScore(DRAW_SCORE),
@@ -237,6 +239,7 @@ bool Search::checkLimits()
 
     if (!(m_limitCheck &= 1023)) {
 
+        takePonderHit();
         U32 dt = GetProcTime() - m_t0;
         if (m_flags & MODE_PLAY) {
             if (m_time.getTimeMode() == Time::TimeControl::TimeLimit && dt >= m_time.getHardLimit())
@@ -813,6 +816,9 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                     bestMove = mv;
                     type = HASH_EXACT;
 
+                    if (rootNode && legalMoves > 1)
+                        ++m_bestMoveChanges;
+
                     m_pv[ply][0] = mv;
                     memcpy(m_pv[ply] + 1, m_pv[ply + 1], m_pvSize[ply + 1] * sizeof(Move));
                     m_pvSize[ply] = 1 + m_pvSize[ply + 1];
@@ -1072,6 +1078,7 @@ void Search::clearStacks()
     memset(m_rawEvalStack, 0, sizeof(m_rawEvalStack));
     memset(m_pvSize, 0, sizeof(m_pvSize));
     memset(m_ttPvStack, 0, sizeof(m_ttPvStack));
+    m_timeFactor = TimeFactor();
 
     for (unsigned int i = 0; i < m_thc; ++i) {
 
@@ -1347,7 +1354,7 @@ void Search::startWorkerThreads(Time time)
         m_threadParams[i].setTime(time);
         m_threadParams[i].setLevel(m_level);
         m_threadParams[i].m_t0 = m_t0;
-        m_threadParams[i].m_flags = m_flags;
+        m_threadParams[i].m_flags = m_flags.load();
         m_threadParams[i].m_smpThreadExit = false;
 
         m_threadParams[i].m_lazyDepth = 1;
@@ -1381,11 +1388,12 @@ void Search::waitUntilCompletion()
         return;
 
     while ((m_flags & MODE_ANALYZE) && (m_flags & SEARCH_TERMINATED) == 0)
-        ; // we must wait explicitely for stop command or a ponderhit
+        takePonderHit(); // we must wait explicitely for stop command or a ponderhit
+
+    takePonderHit(); // the stop may have come right after a ponderhit
 }
 
 void Search::stopAndWait() {
-    m_ponderHit     = false;
     m_stopRequested = true;
 
     while (m_lazyDepth) {
@@ -1395,6 +1403,7 @@ void Search::stopAndWait() {
     }
 
     std::unique_lock<std::mutex> lk(m_readyMutex);
+    m_stopRequested = false;
 }
 
 void Search::isReady()
@@ -1407,7 +1416,6 @@ void Search::isReady()
 
 void Search::stopPrincipalSearch()
 {
-    m_ponderHit = false;
     m_stopRequested = true;
     m_flags |= TERMINATED_BY_USER;
 }
@@ -1419,6 +1427,7 @@ void Search::startPrincipalSearch(Time time, bool ponder)
     m_readyMutex.lock();
     setTime(time);
     m_stopRequested = false;
+    m_ponderHit = false;
     m_lazyDepth = 1;
     m_lazyPonder = ponder;
     m_readyMutex.unlock();
@@ -1438,27 +1447,26 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     m_selDepth = 0;
     m_tbHits = 0;
     m_limitCheck = 1023;
+    m_bestMoveChanges = 0;
     memset(m_rootMoveNodes, 0, sizeof(m_rootMoveNodes));
 
     m_position.setSearchRoot();
 
-    if (!m_ponderHit) {
-        m_t0 = GetProcTime();
-        m_time = time;
-        m_ponderTime = time;
-        if (bench) {
-            m_flags = MODE_SILENT | MODE_PLAY;
-        }
-        else {
-            if (m_principalSearcher) {
-                if (ponderSearch)
-                    m_time.setPonderMode(true);
+    m_t0 = GetProcTime();
+    m_time = time;
+    m_ponderTime = time;
+    if (bench) {
+        m_flags = MODE_SILENT | MODE_PLAY;
+    }
+    else {
+        if (m_principalSearcher) {
+            if (ponderSearch)
+                m_time.setPonderMode(true);
 
-                m_flags = (m_time.getTimeMode() == Time::TimeControl::Infinite ? MODE_ANALYZE : MODE_PLAY);
-            }
-            else
-                m_time.setPonderMode(true); // always run smp threads in analyze mode
+            m_flags = (m_time.getTimeMode() == Time::TimeControl::Infinite ? MODE_ANALYZE : MODE_PLAY);
         }
+        else
+            m_time.setPonderMode(true); // always run smp threads in analyze mode
     }
 
     if (m_stopRequested)
@@ -1553,10 +1561,14 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     uint64_t nps = 0;
 
     Move prevBest{};
-    int bestMoveStability =  0;
-    EVAL recentScores[3]  = {0};
+    int  bestMoveStability = 0;
+    int  lateIterations    = 0;
+    auto deepen            = true;
 
-    for (m_depth = depth; m_depth < maxDepth; ++m_depth) {
+    auto timeFactor = m_timeFactor;
+    timeFactor.start();
+
+    for (m_depth = depth; m_depth < maxDepth; m_depth += deepen) {
 
         //
         //  Make a search
@@ -1609,7 +1621,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //
 
         if (m_best && m_best == prevBest)
-            bestMoveStability = std::min(bestMoveStability + 1, 10);
+            ++bestMoveStability;
         else {
             prevBest = m_best;
             bestMoveStability = 0;
@@ -1636,17 +1648,11 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //  Check time limits
         //
 
+        takePonderHit();
         auto dt = GetProcTime() - m_t0;
 
         if (dt > 1000)
             nps = 1000 * sumNodes / dt;
-
-        //
-        // Compare completed iterations only
-        //
-
-        const auto recentDrop     = recentScores[m_depth % 3] - m_score;
-        recentScores[m_depth % 3] = m_score;
 
         const auto useNodeShare = m_depth >= 8 && m_best;
         int bestMoveShare = 0;
@@ -1656,17 +1662,21 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             bestMoveShare = static_cast<int>(1000 * bestMoveNodes / std::max<NODES>(m_nodes, 1));
         }
 
-        //
-        // Apply the stability and node share discounts after limiting extra time
-        //
+        const auto incremental = m_time.isIncremental();
+        const auto factor      = timeFactor.update(m_score, bestMoveStability, m_bestMoveChanges, bestMoveShare);
+        U64 softLimit          = m_time.getSoftLimit();
+        m_bestMoveChanges      = 0;
 
-        U64 softLimit = m_time.getSoftLimit(bestMoveStability, bestMoveShare, recentDrop);
-        softLimit     = softLimit * (130 - 5 * bestMoveStability) / 100;
+        if (incremental)
+            softLimit = static_cast<U64>(std::ceil(softLimit * factor));
+        else {
+            softLimit = softLimit * (130 - 5 * std::min(bestMoveStability, 10)) / 100;
 
-        if (useNodeShare)
-            softLimit = softLimit * std::clamp(2650 - 2 * bestMoveShare, 500, 1600) / 1000;
+            if (useNodeShare)
+                softLimit = softLimit * std::clamp(2650 - 2 * bestMoveShare, 500, 1600) / 1000;
+        }
 
-        if (m_time.getTimeMode() == Time::TimeControl::TimeLimit && dt >= softLimit) {
+        if (m_time.isOver(dt, softLimit)) {
             m_flags |= TERMINATED_BY_LIMIT;
             break;
         }
@@ -1675,6 +1685,12 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             m_flags |= TERMINATED_BY_LIMIT;
             break;
         }
+
+        //
+        //  Past half of the time only every fourth iteration goes deeper
+        //
+
+        deepen = !incremental || 2 * dt <= softLimit || ++lateIterations % 4 == 0;
     }
 
     //
@@ -1728,7 +1744,15 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     //
 
     waitUntilCompletion();
-    m_ponderHit = false;
+
+    //
+    //  Only a move played on the clock counts for the time of the next one
+    //
+
+    if (m_time.isIncremental()) {
+        m_timeFactor     = timeFactor;
+        Time::instance() = m_time;
+    }
 
     if (!(m_flags & MODE_SILENT) && m_principalSearcher) {
         if (!m_thc) {
@@ -1897,10 +1921,23 @@ void Search::pickBestThread() {
 
 void Search::setPonderHit()
 {
+    m_hitTime   = GetProcTime();
     m_ponderHit = true;
-    m_flags     = MODE_PLAY;
-    m_t0        = GetProcTime();
+}
+
+//
+//  Turn a ponder search into a timed one, from the moment of the ponderhit
+//
+
+void Search::takePonderHit() {
+    if (!m_ponderHit)
+        return;
+
+    m_ponderHit = false;
+    m_t0        = m_hitTime;
     m_time      = m_ponderTime;
+    m_flags    |= MODE_PLAY;
+    m_flags    &= static_cast<U8>(~MODE_ANALYZE);
 }
 
 void Search::setSyzygyDepth(int depth)
