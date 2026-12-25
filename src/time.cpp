@@ -197,8 +197,8 @@ void Time::setIncrementLimits(int ply) {
     //
 
     const double logClock = std::log10(std::max(1.0, clock) / 1000);
-    const double growth   = std::min(0.0029869 + 0.00033554 * logClock, 0.004905);
-    const double share    = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * growth, 0.19404 * clock / timeLeft);
+    const double growth   = std::min(s_shareGrowth / 10000000.0 + 0.00033554 * logClock, 0.004905);
+    const double share    = std::min(s_shareBase / 1000000.0 + std::pow(ply + 3.22713, 0.46866) * growth, s_shareMax / 100000.0 * clock / timeLeft);
     const double room     = std::min(std::max(3.3744 + 3.0608 * logClock, 3.1441) + ply / 12.352, 6.873);
     const double soft     = std::max(1.0, share * m_gameScale * timeLeft);
 
@@ -329,16 +329,16 @@ double TimeFactor::update(EVAL score, int stability, int bestMoveChanges, int be
     }
 
     m_changes   = m_changes / 2 + bestMoveChanges;
-    m_reduction = std::clamp(0.25418 + 0.077585 * stability, 0.629, 1.544);
+    m_reduction = std::clamp(0.25418 + s_stableSlope / 1000000.0 * stability, s_stableMin / 1000.0, 1.544);
 
     //
     //  More time when the score falls or the best move changes, less when the best move is old or took nearly all nodes
     //
 
-    const double falling     = std::clamp(0.1148 + 0.023 * (m_prevAverage - score) + 0.011 * (m_scores[m_iterations % 4] - score), 0.576, 1.728);
-    const double instability = 1.077 + 2.229 * m_changes;
+    const double falling     = std::clamp(s_fallBase / 10000.0 + s_fallAverage / 100000.0 * (m_prevAverage - score) + s_fallIteration / 100000.0 * (m_scores[m_iterations % 4] - score), s_fallMin / 1000.0, s_fallMax / 1000.0);
+    const double instability = 1.077 + s_changesMul / 1000.0 * m_changes;
     const double reduction   = (1.468 + m_prevReduction) / (2.284 * m_reduction);
-    const double effort      = std::min(1.64225 - 0.00088819 * bestMoveShare, 0.838);
+    const double effort      = std::min(s_effortBase / 100000.0 - s_effortSlope / 100000000.0 * bestMoveShare, s_effortMax / 1000.0);
 
     m_average                    = (m_average + score) / 2;
     m_scores[m_iterations++ % 4] = score;

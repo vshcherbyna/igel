@@ -21,6 +21,7 @@
 #define TIME_H
 
 #include <cstdint>
+#include "tune.h"
 #include "types.h"
 
 class Time
@@ -80,6 +81,10 @@ private:
     EVAL m_prevScore;
     U32  m_movesPlayed;
     double m_gameScale;
+
+    TUNABLE(s_shareBase,     "TimeShareBase",      12112,   4000,  24000,  2500.00, 0.0020);
+    TUNABLE(s_shareGrowth,   "TimeShareGrowth",    29869,  12000,  45000,  4000.00, 0.0020);
+    TUNABLE(s_shareMax,      "TimeShareMax",       19404,   8000,  32000,  2500.00, 0.0020);
 };
 
 //
@@ -100,6 +105,18 @@ private:
     double m_changes       = 0;
     EVAL   m_scores[4]     = {};
     int    m_iterations    = 0;
+
+    TUNABLE(s_stableSlope,   "TimeStableSlope",    77585,  30000, 150000, 11000.00, 0.0020);
+    TUNABLE(s_stableMin,     "TimeStableMin",        629,    300,    960,    80.00, 0.0020);
+    TUNABLE(s_fallBase,      "TimeFallBase",        1148,  -4000,   6000,  1100.00, 0.0020);
+    TUNABLE(s_fallAverage,   "TimeFallAverage",     2300,      0,   6000,   600.00, 0.0020);
+    TUNABLE(s_fallIteration, "TimeFallIteration",   1100,      0,   5000,   450.00, 0.0020);
+    TUNABLE(s_fallMin,       "TimeFallMin",          576,    300,    960,    45.00, 0.0020);
+    TUNABLE(s_fallMax,       "TimeFallMax",         1728,   1000,   3200,   300.00, 0.0020);
+    TUNABLE(s_changesMul,    "TimeChangesMul",      2229,      0,   6000,   650.00, 0.0020);
+    TUNABLE(s_effortBase,    "TimeEffortBase",    164225, 140000, 200000,  7500.00, 0.0020);
+    TUNABLE(s_effortSlope,   "TimeEffortSlope",    88819,  40000, 130000,  8000.00, 0.0020);
+    TUNABLE(s_effortMax,     "TimeEffortMax",        838,    500,   1300,    75.00, 0.0020);
 };
 
 #endif // TIME_H
