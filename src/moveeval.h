@@ -49,7 +49,13 @@ public:
     static FORCE_INLINE bool cachedSeeNegative(int sortScore) { return sortScore < s_SortKiller; }
     static FORCE_INLINE EVAL cachedSee(int sortScore) { return sortScore < s_SortKiller ? sortScore - s_SortBadCapture : 0; } // exact when losing, lower bound 0 when winning
 
+#if defined(IGEL_TUNE)
+    static inline EVAL SORT_VALUE[14] = { 0, 0, VAL_P, VAL_P, VAL_N, VAL_N, VAL_B, VAL_B, VAL_R, VAL_R, VAL_Q, VAL_Q, VAL_K, VAL_K };
+    static void initSortValues();
+#else
     static constexpr EVAL SORT_VALUE[14] = { 0, 0, VAL_P, VAL_P, VAL_N, VAL_N, VAL_B, VAL_B, VAL_R, VAL_R, VAL_Q, VAL_Q, VAL_K, VAL_K };
+    static void initSortValues() {}
+#endif
 
 private:
     static constexpr int s_SortHash       = 7000000;

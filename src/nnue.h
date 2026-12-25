@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <immintrin.h>
 
+#include "tune.h"
 #include "types.h"
 #include "threats.h"
 
@@ -162,7 +163,10 @@ private:
     HOT_FUNCTION int NnueEvaluate(Position & pos);
 
 public:
-    static constexpr int Tempo = 20;
+    TUNABLE(s_evalMaterialScale, "EvalMaterialScale", 320,    0, 1024, 40.00, 0.0020);
+    TUNABLE(s_evalFiftyScale,    "EvalFiftyScale",    208,  120,  500, 16.00, 0.0020);
+    TUNABLE(s_evalPsqtBlend,     "EvalPsqtBlend",      56, -192,  320, 12.00, 0.0020);
+    TUNABLE(Tempo,               "EvalTempo",          20,    0,   60,  3.00, 0.0020);
 };
 
 #endif // NNUE_H

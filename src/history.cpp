@@ -56,7 +56,7 @@
     // Use uncorrected evaluations so correction history does not train itself
     //
 
-    const int bonus = std::clamp((2 * Evaluator::Tempo - before - after) * 18 / 64, -34, 34);
+    const int bonus = std::clamp((2 * Evaluator::Tempo - before - after) * Search::s_staticHistMul / 64, -int(Search::s_staticHistClamp), int(Search::s_staticHistClamp));
     *entry = static_cast<int16_t>(*entry + s_historyMultiplier * bonus - *entry * std::abs(bonus) / s_historyDivisor);
 }
 
@@ -73,30 +73,31 @@
     const auto piece = pSearch->m_pieceStack[ply - 1];
     const auto to    = prior.To();
 
-    auto reward = [bonus](auto & entry) {
+    auto reward = [bonus](auto & entry, int scale) {
         const int value = entry; // read once, another thread may write it meanwhile
-        entry = static_cast<int16_t>(value + s_historyMultiplier * bonus - value * bonus / s_historyDivisor);
+        const int gain  = std::min(bonus * scale / 1024, s_historyDivisor - 1);
+        entry = static_cast<int16_t>(value + s_historyMultiplier * gain - value * gain / s_historyDivisor);
     };
 
     if (auto * entry = pSearch->m_quietHistoryStack[ply - 1])
-        reward(*entry);
+        reward(*entry, 1024);
 
     if (ply >= 2 && pSearch->m_moveStack[ply - 2])
-        reward(pSearch->m_followTable[0][pSearch->m_pieceStack[ply - 2]][pSearch->m_moveStack[ply - 2].To()][piece][to]);
+        reward(pSearch->m_followTable[0][pSearch->m_pieceStack[ply - 2]][pSearch->m_moveStack[ply - 2].To()][piece][to], Search::s_priorCmScale);
 
     if (ply >= 3 && pSearch->m_moveStack[ply - 3])
-        reward(pSearch->m_followTable[1][pSearch->m_pieceStack[ply - 3]][pSearch->m_moveStack[ply - 3].To()][piece][to]);
+        reward(pSearch->m_followTable[1][pSearch->m_pieceStack[ply - 3]][pSearch->m_moveStack[ply - 3].To()][piece][to], Search::s_priorFmScale);
 
     if (GetPieceType(piece) != PAWN)
-        reward(pSearch->m_pawnHistory[pSearch->pawnHistoryIndex(pSearch->m_position.pawnHash())][piece][to]);
+        reward(pSearch->m_pawnHistory[pSearch->pawnHistoryIndex(pSearch->m_position.pawnHash())][piece][to], Search::s_priorPawnScale);
 }
 
 /*static */int History::historyBonus(int depth) {
-    return std::min(74 * depth * depth / 64 + 12, 425);
+    return std::clamp(Search::s_histBonusQuad * depth * depth / 64 + Search::s_histBonusBase, 0, 425);
 }
 
 /*static */int History::historyMalus(int depth) {
-    return std::min(54 * depth * depth / 64 + 9, 411);
+    return std::clamp(Search::s_histMalusQuad * depth * depth / 64 + Search::s_histMalusBase, 0, 411);
 }
 
 /*static */void History::updateHistory(Search * pSearch, const MoveList & quetMoves, int ply, int depth, U64 threats, const LegalQuietMask & legalQuiets)
@@ -142,7 +143,7 @@
 
             auto pawnDelta = delta;
             if (pawnDelta < 0)
-                pawnDelta = pawnDelta * 239 / 1024;
+                pawnDelta = pawnDelta * Search::s_pawnMalusMul / 1024;
 
             auto & pawnEntry = pawnHistory[piece][to];
             const int pawnValue = pawnEntry; // read once, another thread may write it meanwhile
@@ -169,8 +170,8 @@
         entry = static_cast<int16_t>(entry + s_historyMultiplier * delta - entry * abs(delta) / s_historyDivisor);
     };
 
-    const int bonus = historyBonus(depth);
-    const int malus = historyMalus(depth);
+    const int bonus = std::min(historyBonus(depth) * Search::s_captBonusScale / 1024, s_historyDivisor - 1);
+    const int malus = std::min(historyMalus(depth) * Search::s_captMalusScale / 1024, s_historyDivisor - 1);
 
     for (size_t i = 0; i < noisyTried; ++i) {
         Move mv = noisyMoves[i];

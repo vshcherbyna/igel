@@ -26,6 +26,7 @@
 #include "thread.h"
 #include "time.h"
 #include "tt.h"
+#include "tune.h"
 #include "utils.h"
 
 #include <thread>
@@ -113,6 +114,7 @@ public:
     void clearHistory();
     void clearKillers();
     void clearStacks();
+    void initLmrTable();
     void setTime(Time time) {m_time = time;}
     void setThreadCount(unsigned int threads, bool rebuild = false);
     unsigned int getThreadsCount();
@@ -141,7 +143,7 @@ private:
     HOT_FUNCTION EVAL qSearch(EVAL alpha, EVAL beta, int ply, int depth, bool isNull = false);
     FORCE_INLINE int extensionRequired(bool inCheck, bool onPV, int cmhistory, int fmhistory)
     {
-        if (!onPV && cmhistory >= 10632 && fmhistory >= 10632)
+        if (!onPV && cmhistory >= s_histExtLimit && fmhistory >= s_histExtLimit)
             return 1;
         else if (inCheck)
             return 1;
@@ -223,6 +225,8 @@ private:
     int16_t m_followTable[2][14][64][14][64];
     static constexpr int m_lmrScale = 1024;
     int m_logLMRTable[64][64];
+    int m_lmrTableBase    = -1;
+    int m_lmrTableDivisor = -1;
     Time m_time, m_ponderTime;
     std::unique_ptr<SearchThread> m_principalThread;
     std::mutex m_readyMutex;
@@ -230,14 +234,127 @@ private:
 
     static constexpr int m_correctionHistoryLimit = 1024;
 
-    static constexpr int s_pawnWeight         = 8774;
-    static constexpr int s_minorWeight        = 2480;
-    static constexpr int s_nonPawnWhiteWeight = 6981;
-    static constexpr int s_nonPawnBlackWeight = 9776;
-    static constexpr int s_cont2Weight        = 9524;
-    static constexpr int s_cont4Weight        = 2259;
     static constexpr int s_noPrevMoveBias     = 150033;
     static constexpr int s_correctionGrain    = 294912;
+
+    TUNABLE(s_histBonusQuad,        "HistBonusQuad",             74,     16,   192,    6.00, 0.0020);
+    TUNABLE(s_histBonusBase,        "HistBonusBase",             12,    -16,   128,    4.00, 0.0020);
+    TUNABLE(s_histMalusQuad,        "HistMalusQuad",             54,     16,   192,    6.00, 0.0020);
+    TUNABLE(s_histMalusBase,        "HistMalusBase",              9,    -16,   128,    4.00, 0.0020);
+    TUNABLE(s_captBonusScale,       "CaptBonusScale",          1024,    256,  2048,  100.00, 0.0020);
+    TUNABLE(s_captMalusScale,       "CaptMalusScale",          1024,    256,  2048,  100.00, 0.0020);
+    TUNABLE(s_staticHistMul,        "StaticHistMul",             18,      0,    64,    2.00, 0.0020);
+    TUNABLE(s_staticHistClamp,      "StaticHistClamp",           34,      4,    96,    3.00, 0.0020);
+    TUNABLE(s_pawnMalusMul,         "PawnMalusMul",             239,      0,  1024,   32.00, 0.0020);
+    TUNABLE(s_histExtLimit,         "HistExtLimit",           10632,   4000, 16000,  500.00, 0.0020);
+
+    TUNABLE(s_priorBase,            "PriorBase",               -235,   -800,   200,   40.00, 0.0020);
+    TUNABLE(s_priorStatDivisor,     "PriorStatDivisor",          80,     20,   320,   10.00, 0.0020);
+    TUNABLE(s_priorDepthMul,        "PriorDepthMul",             59,      0,   200,    8.00, 0.0020);
+    TUNABLE(s_priorDepthMax,        "PriorDepthMax",            431,    100,  1000,   50.00, 0.0020);
+    TUNABLE(s_priorMoveCount,       "PriorMoveCount",           200,      0,   600,   60.00, 0.0020);
+    TUNABLE(s_priorMoveLimit,       "PriorMoveLimit",             8,      0,    40,    2.00, 0.0020);
+    TUNABLE(s_priorStaticBonus,     "PriorStaticBonus",         152,      0,   500,   30.00, 0.0020);
+    TUNABLE(s_priorStaticMargin,    "PriorStaticMargin",         53,      0,   250,   12.00, 0.0020);
+    TUNABLE(s_priorParentBonus,     "PriorParentBonus",         153,      0,   500,   30.00, 0.0020);
+    TUNABLE(s_priorParentMargin,    "PriorParentMargin",         31,    -60,   250,   12.00, 0.0020);
+    TUNABLE(s_priorCmScale,         "PriorCmScale",            1024,      0,  3072,  150.00, 0.0020);
+    TUNABLE(s_priorFmScale,         "PriorFmScale",            1024,      0,  3072,  150.00, 0.0020);
+    TUNABLE(s_priorPawnScale,       "PriorPawnScale",          1024,      0,  6144,  300.00, 0.0020);
+
+    TUNABLE(s_pawnOrderBase,        "PawnOrderBase",           4096,      0, 16384,  600.00, 0.0020);
+    TUNABLE(s_pawnOrderGood,        "PawnOrderGood",            512,      0,  2048,   80.00, 0.0020);
+    TUNABLE(s_pawnOrderBad,         "PawnOrderBad",            2048,      0,  6144,  400.00, 0.0020);
+    TUNABLE(s_orderCmWeight,        "OrderCmWeight",            987,    256,  2048,   64.00, 0.0020);
+    TUNABLE(s_orderFmWeight,        "OrderFmWeight",           1032,    256,  2048,   64.00, 0.0020);
+    TUNABLE(s_checkOrderBonus,      "CheckOrderBonus",        16384,      0, 49152, 2000.00, 0.0020);
+    TUNABLE(s_captOrderWeight,      "CaptOrderWeight",           65,      0,   192,   12.00, 0.0020);
+    TUNABLE(s_seeKnight,            "SeeKnight",                310,    200,   500,   15.00, 0.0020);
+    TUNABLE(s_seeBishop,            "SeeBishop",                330,    200,   500,   15.00, 0.0020);
+    TUNABLE(s_seeRook,              "SeeRook",                  500,    350,   900,   30.00, 0.0020);
+    TUNABLE(s_seeQueen,             "SeeQueen",                1000,    700,  1800,   60.00, 0.0020);
+
+    TUNABLE(s_razoringMargin,       "RazoringMargin",           127,     50,   400,    9.60, 0.0020);
+    TUNABLE(s_staticNmpMargin,      "StaticNmpMargin",           53,     15,   150,    4.80, 0.0020);
+    TUNABLE(s_staticNmpImproving,   "StaticNmpImproving",        53,      0,   200,    8.00, 0.0020);
+    TUNABLE(s_nmpBase,              "NmpBase",                 3515,   1536,  5376,  192.00, 0.0020);
+    TUNABLE(s_nmpDepthMul,          "NmpDepthMul",              133,     48,   256,   12.00, 0.0020);
+    TUNABLE(s_nmpEvalDivisor,       "NmpEvalDivisor",            96,     40,   300,    7.20, 0.0020);
+    TUNABLE(s_nmpEvalMax,           "NmpEvalMax",                 3,      0,     8,    0.25, 0.0080);
+    TUNABLE(s_probcutMargin,        "ProbcutMargin",            100,     40,   300,    9.00, 0.0020);
+    TUNABLE(s_futilityBase,         "FutilityBase",              18,   -100,   300,   12.00, 0.0020);
+    TUNABLE(s_futilityMargin,       "FutilityMargin",            80,     30,   250,    7.20, 0.0020);
+    TUNABLE(s_futilityHistLimit,    "FutilityHistLimit",      12308,      0, 40000,  900.00, 0.0020);
+    TUNABLE(s_futilityHistLimitImp, "FutilityHistLimitImp",    5432,  -4000, 30000,  600.00, 0.0020);
+    TUNABLE(s_cmpLimit,             "CmpLimit",               -1158,  -6000,  2000,  250.00, 0.0020);
+    TUNABLE(s_cmpLimitImp,          "CmpLimitImp",             -868,  -6000,  2000,  250.00, 0.0020);
+    TUNABLE(s_fmpLimit,             "FmpLimit",               -2307,  -8000,  2000,  375.00, 0.0020);
+    TUNABLE(s_fmpLimitImp,          "FmpLimitImp",            -3995, -12000,     0,  450.00, 0.0020);
+    TUNABLE(s_seeQuietMargin,       "SeeQuietMargin",           -57,   -150,     0,    4.00, 0.0020);
+    TUNABLE(s_seeNoisyMargin,       "SeeNoisyMargin",          -208,   -640,     0,   16.00, 0.0020);
+    TUNABLE(s_singularBetaScale,    "SingularBetaScale",        141,     25,   400,   18.00, 0.0020);
+    TUNABLE(s_singularDoubleMargin, "SingularDoubleMargin",      53,      0,   200,    9.00, 0.0020);
+    TUNABLE(s_deeperMargin,         "DeeperMargin",              40,      0,   200,    9.00, 0.0020);
+    TUNABLE(s_deeperDepthScale,     "DeeperDepthScale",         164,      0,   800,   36.00, 0.0020);
+    TUNABLE(s_shallowerMargin,      "ShallowerMargin",           18,      0,    80,    3.60, 0.0020);
+    TUNABLE(s_aspWindow,            "AspWindow",                  8,      2,    40,    1.20, 0.0020);
+    TUNABLE(s_aspGrowthScale,       "AspGrowthScale",           479,     64,  2048,   40.00, 0.0020);
+
+    TUNABLE(s_lmpCount1,            "LmpCount1",                  1,      0,     8,    0.25, 0.0080);
+    TUNABLE(s_lmpCount2,            "LmpCount2",                  2,      0,    12,    0.25, 0.0080);
+    TUNABLE(s_lmpCount1Imp,         "LmpCount1Imp",               5,      0,    16,    0.25, 0.0080);
+    TUNABLE(s_lmpCount2Imp,         "LmpCount2Imp",               7,      0,    20,    0.25, 0.0080);
+    TUNABLE(s_lmpScale,             "LmpScale",                1024,    512,  1792,   64.00, 0.0020);
+    TUNABLE(s_lmpScaleImp,          "LmpScaleImp",             1024,    512,  1792,   96.00, 0.0020);
+
+    TUNABLE(s_razoringDepth,        "RazoringDepth",              2,      0,     6,    0.25, 0.0080);
+    TUNABLE(s_staticNmpDepth,       "StaticNmpDepth",             8,      3,    14,    0.25, 0.0080);
+    TUNABLE(s_nmpMinDepth,          "NmpMinDepth",                3,      1,     7,    0.25, 0.0080);
+    TUNABLE(s_probcutDepth,         "ProbcutDepth",               5,      2,    10,    0.25, 0.0080);
+    TUNABLE(s_probcutReduction,     "ProbcutReduction",           4,      2,     7,    0.25, 0.0080);
+    TUNABLE(s_iirDepth,             "IirDepth",                   7,      3,    12,    0.25, 0.0080);
+    TUNABLE(s_iirTtDepth,           "IirTtDepth",                 4,      1,     8,    0.25, 0.0080);
+    TUNABLE(s_futilityDepth,        "FutilityDepth",              8,      3,    14,    0.25, 0.0080);
+    TUNABLE(s_seePruneDepth,        "SeePruneDepth",              8,      3,    14,    0.25, 0.0080);
+    TUNABLE(s_contPruneDepth,       "ContPruneDepth",             3,      0,     8,    0.25, 0.0080);
+    TUNABLE(s_contPruneDepthImp,    "ContPruneDepthImp",          2,      0,     8,    0.25, 0.0080);
+    TUNABLE(s_singularDepth,        "SingularDepth",              8,      6,    12,    0.25, 0.0080);
+    TUNABLE(s_singularTtDepth,      "SingularTtDepth",            3,      1,     5,    0.25, 0.0080);
+
+    TUNABLE(s_lmrBase,              "LmrBase",                 1037,      0,  2000,   75.00, 0.0020);
+    TUNABLE(s_lmrDivisor,           "LmrDivisor",               227,    150,   400,   10.00, 0.0020);
+    TUNABLE(s_lmrCutNode,           "LmrCutNode",              1223,      0,  3072,  100.00, 0.0020);
+    TUNABLE(s_lmrTtCapture,         "LmrTtCapture",            1152,      0,  3072,  100.00, 0.0020);
+    TUNABLE(s_lmrPv,                "LmrPv",                   2143,      0,  4096,  150.00, 0.0020);
+    TUNABLE(s_lmrTtPv,              "LmrTtPv",                  469,      0,  2048,   64.00, 0.0020);
+    TUNABLE(s_lmrImproving,         "LmrImproving",             435,      0,  2048,   64.00, 0.0020);
+    TUNABLE(s_lmrCheck,             "LmrCheck",                 235,  -1024,  2048,  150.00, 0.0020);
+    TUNABLE(s_lmrGivesCheck,        "LmrGivesCheck",            235,  -1024,  2048,  150.00, 0.0020);
+    TUNABLE(s_lmrCorrScale,         "LmrCorrScale",            1033,      0,  4096,  200.00, 0.0020);
+    TUNABLE(s_lmrKiller,            "LmrKiller",                708,   -512,  3072,  100.00, 0.0020);
+    TUNABLE(s_lmrCmWeight,          "LmrCmWeight",             1024,      0,  3072,  150.00, 0.0020);
+    TUNABLE(s_lmrFmWeight,          "LmrFmWeight",             1024,      0,  3072,  150.00, 0.0020);
+    TUNABLE(s_lmrHistScale,         "LmrHistScale",             715,      0,  2048,   50.00, 0.0020);
+    TUNABLE(s_lmrHistClamp,         "LmrHistClamp",             902,    128,  3072,  120.00, 0.0020);
+    TUNABLE(s_lmrEvalGapMin,        "LmrEvalGapMin",             76,      0,   256,    9.60, 0.0020);
+    TUNABLE(s_lmrEvalGapMax,        "LmrEvalGapMax",            103,      0,   256,    9.60, 0.0020);
+    TUNABLE(s_lmrEvalGapScale,      "LmrEvalGapScale",         1255,      0,  4096,  100.00, 0.0020);
+    TUNABLE(s_lmrNoisyBase,         "LmrNoisyBase",             628,  -1024,  3072,  150.00, 0.0020);
+    TUNABLE(s_lmrGoodCapture,       "LmrGoodCapture",           333,   -512,  2048,   96.00, 0.0020);
+    TUNABLE(s_lmrVictimScale,       "LmrVictimScale",          1156,      0,  3072,  150.00, 0.0020);
+    TUNABLE(s_lmrCaptHistScale,     "LmrCaptHistScale",        1372,      0,  4096,  150.00, 0.0020);
+
+    TUNABLE(s_pawnWeight,           "CorrPawnWeight",          8774,      0, 32768,  425.00, 0.0020);
+    TUNABLE(s_minorWeight,          "CorrMinorWeight",         2480,      0, 32768,  125.00, 0.0020);
+    TUNABLE(s_nonPawnWhiteWeight,   "CorrNonPawnWhiteWeight",  6981,      0, 32768,  316.00, 0.0020);
+    TUNABLE(s_nonPawnBlackWeight,   "CorrNonPawnBlackWeight",  9776,      0, 32768,  476.00, 0.0020);
+    TUNABLE(s_cont2Weight,          "CorrCont2Weight",         9524,      0, 32768,  462.00, 0.0020);
+    TUNABLE(s_cont4Weight,          "CorrCont4Weight",         2259,      0, 16384,  118.00, 0.0020);
+    TUNABLE(s_corrBonusBestMove,    "CorrBonusBestMove",        121,     16,   512,    8.00, 0.0020);
+    TUNABLE(s_corrBonusFailLow,     "CorrBonusFailLow",         129,     16,   512,    8.00, 0.0020);
+    TUNABLE(s_corrBonusMax,         "CorrBonusMax",             238,     32,   900,   13.00, 0.0020);
+
+    TUNABLE(s_deepenShare,          "TimeDeepenShare",          512,    128,  1024,   60.00, 0.0020);
 
     SharedI16 * m_pawnCorrection = nullptr;
     SharedI16 * m_minorCorrection = nullptr;
@@ -268,11 +385,6 @@ private:
         {  0,  1,  2,  2,  5,  9, 13, 18, 25 },
         {  0,  5,  7,  8, 13, 21, 29, 39, 51 },
     };
-    static constexpr int m_cmpDepth[]        = { 3, 2           };
-    static constexpr int m_cmpHistoryLimit[] = { -1158, -868    };
-    static constexpr int m_fmpDepth[]        = { 3, 2           };
-    static constexpr int m_fmpHistoryLimit[] = { -2307, -3995   };
-    static constexpr int m_fpHistoryLimit[]  = { 12308, 5432    };
     bool m_terminateSmp;
     int m_level;
     U32 m_hitTime;

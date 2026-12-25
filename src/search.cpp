@@ -41,11 +41,6 @@
 
 /*static */constexpr int Search::m_lmpDepth;
 /*static */constexpr int Search::m_lmpPruningTable[2][9];
-/*static */constexpr int Search::m_cmpDepth[2];
-/*static */constexpr int Search::m_cmpHistoryLimit[2];
-/*static */constexpr int Search::m_fmpDepth[2];
-/*static */constexpr int Search::m_fmpHistoryLimit[2];
-/*static */constexpr int Search::m_fpHistoryLimit[2];
 
 static int extraBits(unsigned int threads) {
     int bits = 0;
@@ -134,11 +129,23 @@ Search::Search(bool ownHistories) :
     }
 
     memset(m_captureHistory, 0, sizeof(m_captureHistory));
+    initLmrTable();
+}
+
+void Search::initLmrTable() {
+    if (m_lmrTableBase == s_lmrBase && m_lmrTableDivisor == s_lmrDivisor)
+        return;
+
+    m_lmrTableBase    = s_lmrBase;
+    m_lmrTableDivisor = s_lmrDivisor;
     memset(&m_logLMRTable, 0, sizeof(m_logLMRTable));
 
     for (int depth = 1; depth < 64; ++depth)
         for (int moves = 1; moves < 64; ++moves)
-            m_logLMRTable[depth][moves] = static_cast<int>(m_lmrScale * (1.037 + log(depth) * log(moves) / 2.27));
+            m_logLMRTable[depth][moves] = static_cast<int>(m_lmrScale * (s_lmrBase / 1000.0 + log(depth) * log(moves) / (s_lmrDivisor / 100.0)));
+
+    for (unsigned int i = 0; i < m_thc; ++i)
+        m_threadParams[i].initLmrTable();
 }
 
 int Search::correctionValue(int ply) const {
@@ -462,22 +469,22 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //   razoring
         //
 
-        if (depth <= 2 && staticEval + 127 < alpha)
+        if (depth <= s_razoringDepth && staticEval + s_razoringMargin < alpha)
             return qSearch(alpha, beta, ply, 0);
 
         //
         //  static null move pruning
         //
 
-        if (depth <= 8 && bestScore - 53 * (depth - improving) >= beta)
+        if (depth <= s_staticNmpDepth && bestScore - std::max(s_staticNmpMargin * depth - s_staticNmpImproving * improving, 0) >= beta)
             return bestScore;
 
         //
         //   null move
         //
 
-        if (!isNull && depth >= 3 && ply >= m_nmpMinPly && bestScore >= beta && (!(ttHit && hEntry.type == HASH_BETA && isValidScore(ttScore)) || ttScore >= beta) && m_position.NonPawnMaterial()) {
-            int R = (3515 + 133 * depth) / 768 + std::min(3, (bestScore - beta) / 96);
+        if (!isNull && depth >= s_nmpMinDepth && ply >= m_nmpMinPly && bestScore >= beta && (!(ttHit && hEntry.type == HASH_BETA && isValidScore(ttScore)) || ttScore >= beta) && m_position.NonPawnMaterial()) {
+            int R = (s_nmpBase + s_nmpDepthMul * depth) / 768 + std::min(int(s_nmpEvalMax), (bestScore - beta) / s_nmpEvalDivisor);
 
             const auto savedMove  = m_moveStack[ply];
             const auto savedPiece = m_pieceStack[ply];
@@ -511,9 +518,9 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //  probcut
         //
 
-        auto betaCut = beta + 100;
+        auto betaCut = beta + s_probcutMargin;
 
-        if (depth >= 5 && !(ttHit && hEntry.depth >= (depth - 4) && isValidScore(ttScore) && ttScore < betaCut)) {
+        if (depth >= std::max<int>(s_probcutDepth, s_probcutReduction + 1) && !(ttHit && hEntry.depth >= (depth - s_probcutReduction) && isValidScore(ttScore) && ttScore < betaCut)) {
             MoveList captureMoves;
 
             GenCapturesAndPromotions(m_position, captureMoves);
@@ -542,7 +549,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                     m_pieceStack[ply] = captureMove.Piece();
 
                     if (score >= betaCut)
-                        score = -abSearch(-betaCut, -betaCut + 1, depth - 4, ply + 1, false, false, !cutNode);
+                        score = -abSearch(-betaCut, -betaCut + 1, depth - s_probcutReduction, ply + 1, false, false, !cutNode);
 
                     m_position.UnmakeMove();
 
@@ -550,11 +557,11 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                     m_pieceStack[ply] = savedProbcutPiece;
 
                     //
-                    //  the capture and its depth - 4 search make a depth - 3 lower bound, worth keeping
+                    //  the capture and its reduced search make a lower bound one ply deeper, worth keeping
                     //
 
                     if (score >= betaCut) {
-                        TTable::instance().record(captureMove, score, ttEval, depth - 3, ply, HASH_BETA, ttPv, hash);
+                        TTable::instance().record(captureMove, score, ttEval, depth - s_probcutReduction + 1, ply, HASH_BETA, ttPv, hash);
                         return score;
                     }
                 }
@@ -566,7 +573,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     //  IID
     //
 
-    if (depth >= 7 && (onPV || cutNode) && (!hashMove || hEntry.depth + 4 < depth))
+    if (depth >= s_iirDepth && (onPV || cutNode) && (!hashMove || hEntry.depth + s_iirTtDepth < depth))
         --depth;
 
     auto legalMoves = 0;
@@ -575,7 +582,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     Move bestMove = hashMove;
 
     const auto ttCapture = hashMove && hashMove.Captured();
-    const int correctionReduction = inCheck ? 0 : std::min(m_lmrScale, std::abs(staticEval - rawEval) * 1033 / 256);
+    const int correctionReduction = inCheck ? 0 : std::min(m_lmrScale, std::abs(staticEval - rawEval) * s_lmrCorrScale / 256);
 
     auto & mvlist = ply == m_singularPly ? m_singularLists[ply] : m_lists[ply];
 
@@ -632,33 +639,42 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
                 History::fetchHistory(this, mv, ply, history, historyThreats);
 
-                if (depth <= m_cmpDepth[improving] && history.cmhistory < m_cmpHistoryLimit[improving])
+                const int contDepth = improving ? int(s_contPruneDepthImp) : int(s_contPruneDepth);
+
+                if (depth <= contDepth && history.cmhistory < (improving ? int(s_cmpLimitImp) : int(s_cmpLimit)))
                     continue;
 
-                if (depth <= m_fmpDepth[improving] && history.fmhistory < m_fmpHistoryLimit[improving])
+                if (depth <= contDepth && history.fmhistory < (improving ? int(s_fmpLimitImp) : int(s_fmpLimit)))
                     continue;
 
-                auto futilityMargin = staticEval + 18 + 80 * depth;
+                auto futilityMargin = staticEval + s_futilityBase + s_futilityMargin * depth;
 
                 if (!inCheck
                     && futilityMargin <= alpha
-                    && depth <= 8
-                    && history.history + history.cmhistory + history.fmhistory < m_fpHistoryLimit[improving])
+                    && depth <= s_futilityDepth
+                    && history.history + history.cmhistory + history.fmhistory < (improving ? int(s_futilityHistLimitImp) : int(s_futilityHistLimit)))
                     skipQuiets = true;
 
-                if (depth <= m_lmpDepth && quietsTried >= m_lmpPruningTable[improving][std::max(depth, 0)])
-                    skipQuiets = true;
+                if (depth <= m_lmpDepth) {
+                    const int lmpScale = improving ? int(s_lmpScaleImp) : int(s_lmpScale);
+                    int       lmpCount = m_lmpPruningTable[improving][std::max(depth, 0)] * lmpScale / 1024;
+
+                    if (depth == 1)
+                        lmpCount = improving ? int(s_lmpCount1Imp) : int(s_lmpCount1);
+                    else if (depth == 2)
+                        lmpCount = improving ? int(s_lmpCount2Imp) : int(s_lmpCount2);
+
+                    if (quietsTried >= lmpCount)
+                        skipQuiets = true;
+                }
             }
 
-            if (depth <= 8 && !inCheck) {
+            if (depth <= s_seePruneDepth && !inCheck) {
 
                 int seeMargin[2];
 
-                static const int SEEQuietMargin = -57;
-                static const int SEENoisyMargin = -13;
-
-                seeMargin[0] = SEENoisyMargin * depth * depth;
-                seeMargin[1] = SEEQuietMargin * depth;
+                seeMargin[0] = s_seeNoisyMargin * depth * depth / 16;
+                seeMargin[1] = s_seeQuietMargin * depth;
 
                 const auto sortScore = mvlist[i].m_score;
                 const EVAL see = MoveEval::seeCached(mv, sortScore) ? MoveEval::cachedSee(sortScore) : MoveEval::SEE(this, mv);
@@ -677,8 +693,8 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //  singular extensions
         //
 
-        if (depth >= 8 && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - 3) {
-            auto betaCut = ttScore - depth * 141 / 100;
+        if (depth >= s_singularDepth && !skipMove && hashMove == mv && !rootNode && isValidScore(ttScore) && !isDecisiveScore(ttScore) && (hEntry.type == HASH_BETA || hEntry.type == HASH_EXACT) && hEntry.depth >= depth - s_singularTtDepth) {
+            auto betaCut = ttScore - depth * s_singularBetaScale / 100;
             const auto savedSingularPly = m_singularPly;
             m_singularPly = ply;
             auto score = abSearch(betaCut - 1, betaCut, depth / 2, ply, false, false, cutNode, mv);
@@ -686,7 +702,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
             if (score < betaCut) {
                 extension = 1;
-                if (!onPV && score < betaCut - 53)
+                if (!onPV && score < betaCut - s_singularDoubleMargin)
                     extension = 2;
             }
             else if (betaCut >= beta)
@@ -739,29 +755,29 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
             if (depth >= 3 && newDepth > 1 && !mv.Promotion() && legalMoves > 1 + 2 * rootNode) {
                 reduction = m_logLMRTable[std::min(depth, 63)][std::min(legalMoves, 63)];
 
-                reduction += 1223 * cutNode + 1152 * ttCapture;
+                reduction += s_lmrCutNode * cutNode + s_lmrTtCapture * ttCapture;
 
                 if (onPV)
-                    reduction -= 2143;
+                    reduction -= s_lmrPv;
                 else if (ttPv)
-                    reduction -= 469;
+                    reduction -= s_lmrTtPv;
 
-                reduction -= improving * 435;
-                reduction -= (inCheck || m_position.InCheck()) * 235;
+                reduction -= improving * s_lmrImproving;
+                reduction -= inCheck ? int(s_lmrCheck) : m_position.InCheck() ? int(s_lmrGivesCheck) : 0;
                 reduction -= correctionReduction;
 
                 if (quietMove) {
-                    reduction -= 708 * (mv == m_killerMoves[ply][0] || mv == m_killerMoves[ply][1]);
-                    reduction -= std::clamp((history.history + history.cmhistory + history.fmhistory) * 715 / 5000, -902, 902);
+                    reduction -= s_lmrKiller * (mv == m_killerMoves[ply][0] || mv == m_killerMoves[ply][1]);
+                    reduction -= std::clamp((history.history + history.cmhistory * s_lmrCmWeight / 1024 + history.fmhistory * s_lmrFmWeight / 1024) * s_lmrHistScale / 5000, -int(s_lmrHistClamp), int(s_lmrHistClamp));
 
                     if (!inCheck && !isDecisiveScore(alpha))
-                        reduction += std::clamp(alpha - staticEval, -76, 103) * 1255 / 256;
+                        reduction += std::clamp(alpha - staticEval, -int(s_lmrEvalGapMin), int(s_lmrEvalGapMax)) * s_lmrEvalGapScale / 256;
                 }
                 else {
                     const auto goodCapture = MoveEval::seeCached(mv, mvlist[i].m_score) && !MoveEval::cachedSeeNegative(mvlist[i].m_score);
-                    reduction -= 628 + goodCapture * 333;
-                    reduction -= std::min(MoveEval::SORT_VALUE[mv.Captured()], 1000) * 1156 / 1000;
-                    reduction -= m_captureHistory[mv.Piece()][mv.To()][mv.Captured()] * 1372 / 16384;
+                    reduction -= s_lmrNoisyBase + goodCapture * s_lmrGoodCapture;
+                    reduction -= std::min(MoveEval::SORT_VALUE[mv.Captured()], 1000) * s_lmrVictimScale / 1000;
+                    reduction -= m_captureHistory[mv.Piece()][mv.To()][mv.Captured()] * s_lmrCaptHistScale / 16384;
                 }
 
                 //
@@ -785,9 +801,9 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                     // 
 
                     if (!rootNode && !isDecisiveScore(e) && !isDecisiveScore(bestScore) && !isDecisiveScore(alpha)) {
-                        if (e > bestScore + 40 + newDepth * 164 / 100 && newDepth < depth && ply + newDepth + 1 < MAX_PLY)
+                        if (e > bestScore + s_deeperMargin + newDepth * s_deeperDepthScale / 100 && newDepth < depth && ply + newDepth + 1 < MAX_PLY)
                             ++newDepth;
-                        else if (e < bestScore + 18)
+                        else if (e < bestScore + s_shallowerMargin)
                             --newDepth;
                     }
 
@@ -856,10 +872,10 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         const Move prior = m_moveStack[ply - 1];
 
         if (prior && !prior.Captured() && !prior.Promotion()) {
-            int bonusScale = -235 - m_statScoreStack[ply - 1] / 80 + std::min(59 * depth, 431);
-            bonusScale += 200 * (m_moveCountStack[ply - 1] > 8);
-            bonusScale += 152 * (!inCheck && bestScore <= staticEval - 53);
-            bonusScale += 153 * (!isCheckMateScore(m_evalStack[ply - 1]) && bestScore <= -m_evalStack[ply - 1] - 31);
+            int bonusScale = s_priorBase - m_statScoreStack[ply - 1] / s_priorStatDivisor + std::min(s_priorDepthMul * depth, int(s_priorDepthMax));
+            bonusScale += s_priorMoveCount * (m_moveCountStack[ply - 1] > s_priorMoveLimit);
+            bonusScale += s_priorStaticBonus * (!inCheck && bestScore <= staticEval - s_priorStaticMargin);
+            bonusScale += s_priorParentBonus * (!isCheckMateScore(m_evalStack[ply - 1]) && bestScore <= -m_evalStack[ply - 1] - s_priorParentMargin);
 
             if (bonusScale > 0)
                 History::updatePriorQuiet(this, ply, depth, bonusScale);
@@ -871,8 +887,8 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     const auto hasBestMove = type != HASH_ALPHA;
 
     if (legalMoves && !inCheck && !(hasBestMove && bestMove.Captured()) && (bestScore > staticEval) == hasBestMove) {
-        int bonus = (bestScore - staticEval) * std::max(depth, 1) * (hasBestMove ? 121 : 129) / 1024;
-        bonus = std::max(-238, std::min(bonus, 238));
+        const I64 gain  = static_cast<I64>(bestScore - staticEval) * std::max(depth, 1) * (hasBestMove ? int(s_corrBonusBestMove) : int(s_corrBonusFailLow)) / 1024;
+        const int bonus = static_cast<int>(std::clamp<I64>(gain, -int(s_corrBonusMax), int(s_corrBonusMax)));
         updateCorrectionHistory(ply, 1105 * bonus / 1024);
     }
 
@@ -1574,7 +1590,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //  Make a search
         //
 
-        EVAL aspiration = m_depth >= 4 ? 8 : CHECKMATE_SCORE;
+        EVAL aspiration = m_depth >= 4 ? int(s_aspWindow) : CHECKMATE_SCORE;
 
         EVAL alpha = std::max(m_score - aspiration, -CHECKMATE_SCORE);
         EVAL beta  = std::min(m_score + aspiration, CHECKMATE_SCORE);
@@ -1601,7 +1617,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
                 m_pvSelDepth = m_selDepth;
             }
 
-            aspiration += 2 + aspiration * 479 / 1024;
+            aspiration += 2 + aspiration * s_aspGrowthScale / 1024;
             if (m_score <= alpha)
             {
                 beta = (alpha + beta) / 2;
@@ -1690,7 +1706,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //  Past half of the time only every fourth iteration goes deeper
         //
 
-        deepen = !incremental || 2 * dt <= softLimit || ++lateIterations % 4 == 0;
+        deepen = !incremental || dt * U64(1024) <= softLimit * s_deepenShare || ++lateIterations % 4 == 0;
     }
 
     //

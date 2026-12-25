@@ -116,7 +116,7 @@ EVAL Evaluator::evaluateRaw(Position & pos) {
     Pair base = Hce::baseScore(pos);
     return bounded(Hce::evaluate(pos, base));
 #else
-    EVAL scale = 600 + 20 * pos.nonPawnMaterial() / 1024;
+    EVAL scale = 600 + s_evalMaterialScale * pos.nonPawnMaterial() / 16384;
     return bounded(static_cast<EVAL>(NnueEvaluate(pos) * scale / 1024));
 #endif
 }
@@ -126,7 +126,7 @@ EVAL Evaluator::evaluateRaw(Position & pos) {
     (void)fifty;
     return bounded(raw);
 #else
-    return bounded(raw * (208 - fifty) / 208 + Tempo);
+    return bounded(raw * (s_evalFiftyScale - fifty) / s_evalFiftyScale + Tempo);
 #endif
 }
 
@@ -316,9 +316,9 @@ int Evaluator::NnueEvaluate(Position & pos) {
     //
 
     int eval      = output[0];
-    int delta     = 7;
+    int delta     = s_evalPsqtBlend;
 
-    accumulator.score = static_cast<int>(((128 - delta) * psqt + (128 + delta) * eval) / 128 / WEIGHTS_SCALE);
+    accumulator.score = static_cast<int>(((1024 - delta) * psqt + (1024 + delta) * eval) / 1024 / WEIGHTS_SCALE);
     accumulator.computed_score = true;
 
     return accumulator.score;

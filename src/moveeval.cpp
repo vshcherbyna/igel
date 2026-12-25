@@ -46,6 +46,15 @@
     return passerPush;
 }
 
+#if defined(IGEL_TUNE)
+/*static */void MoveEval::initSortValues() {
+    SORT_VALUE[NW] = SORT_VALUE[NB] = Search::s_seeKnight;
+    SORT_VALUE[BW] = SORT_VALUE[BB] = Search::s_seeBishop;
+    SORT_VALUE[RW] = SORT_VALUE[RB] = Search::s_seeRook;
+    SORT_VALUE[QW] = SORT_VALUE[QB] = Search::s_seeQueen;
+}
+#endif
+
 /*static */void MoveEval::sortMoves(Search * pSearch, MoveList & mvlist, Move hashMove, int ply)
 {
     U64 threats = 0;
@@ -95,7 +104,7 @@
             EVAL s_captured = SORT_VALUE[mv.Captured()];
             EVAL s_promotion = SORT_VALUE[mv.Promotion()];
 
-            mvlist[j].m_score = s_SortCapture + 10 * (s_captured + s_promotion) - s_piece + pSearch->m_captureHistory[mv.Piece()][mv.To()][mv.Captured()] * 65 / 256;
+            mvlist[j].m_score = s_SortCapture + 10 * (s_captured + s_promotion) - s_piece + pSearch->m_captureHistory[mv.Piece()][mv.To()][mv.Captured()] * Search::s_captOrderWeight / 256;
 
             if (mv.Captured() && !mv.Promotion()) { // add SEE score for captures if it's negative (losing captures)
                 auto see = MoveEval::SEE(pSearch, mv);
@@ -109,16 +118,16 @@
             mvlist[j].m_score = s_SortCounter;
         else {
             const int pawnScore = pawnHistory[mv.Piece()][mv.To()];
-            mvlist[j].m_score   = pSearch->m_history[side][mv.From()][mv.To()][History::threatIndex(mv, threats)] + (pawnScore > 0 ? 4096 + pawnScore / 2 : 2 * pawnScore);
+            mvlist[j].m_score   = pSearch->m_history[side][mv.From()][mv.To()][History::threatIndex(mv, threats)] + (pawnScore > 0 ? Search::s_pawnOrderBase + pawnScore * Search::s_pawnOrderGood / 1024 : pawnScore * Search::s_pawnOrderBad / 1024);
 
             if (counterMove)
-                mvlist[j].m_score += pSearch->m_followTable[0][counterPiece][counterTo][mv.Piece()][mv.To()] * 987 / 1024;
+                mvlist[j].m_score += pSearch->m_followTable[0][counterPiece][counterTo][mv.Piece()][mv.To()] * Search::s_orderCmWeight / 1024;
 
             if (followMove)
-                mvlist[j].m_score += pSearch->m_followTable[1][followPiece][followTo][mv.Piece()][mv.To()] * 1032 / 1024;
+                mvlist[j].m_score += pSearch->m_followTable[1][followPiece][followTo][mv.Piece()][mv.To()] * Search::s_orderFmWeight / 1024;
 
             if ((checks[mv.Piece() / 2] & BB_SINGLE[mv.To()]) && MoveEval::SEE(pSearch, mv) >= -36)
-                mvlist[j].m_score += 16384; // a check that loses no material
+                mvlist[j].m_score += Search::s_checkOrderBonus; // a check that loses no material
         }
     }
 }
