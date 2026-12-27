@@ -95,7 +95,7 @@ TEST(QuietHistory, StaticFeedbackUsesPreviousMoversPerspectiveAndRemovesTempo) {
     History::updateStaticHistory(s.get(), 1);
     EXPECT_LT(HistoryTestAccess::quiet(*s, m), 0);
     s->clearHistory();
-    HistoryTestAccess::seedStatic(*s, m, 70, -30);
+    HistoryTestAccess::seedStatic(*s, m, 70, -22);
     History::updateStaticHistory(s.get(), 1);
     EXPECT_EQ(HistoryTestAccess::quiet(*s, m), 0);
 }
@@ -184,9 +184,9 @@ TEST(QuietHistory, ThreatBucketsAreIndependentAndUsedByOrdering) {
         for (int queried = 0; queried < 4; ++queried) {
             History::HistoryHeuristics hh;
             History::fetchHistory(s.get(), m, 2, hh, masks[queried]);
-            EXPECT_EQ(hh.history, trained == queried ? 960 : 0);
+            EXPECT_EQ(hh.history, trained == queried ? 1024 : 0);
             MoveEval::sortMoves(s.get(), moves, Move{}, 2, masks[queried]);
-            EXPECT_EQ(moves[0].m_score, hh.history + 4096 + 960 / 2);
+            EXPECT_EQ(moves[0].m_score, hh.history + 4748 + 1024 * 486 / 1024);
         }
     }
 }
@@ -213,14 +213,14 @@ TEST(QuietHistory, PawnHistorySharesStructureButSeparatesPieceColorAndDestinatio
     MoveList moves;
     moves.Add(m);
     History::updateHistory(s.get(), moves, 2, 4, History::enemyAttacks(s->m_position), allLegalQuiets());
-    EXPECT_EQ(HistoryTestAccess::pawn(*s, m), 960);
+    EXPECT_EQ(HistoryTestAccess::pawn(*s, m), 1024);
     EXPECT_EQ(HistoryTestAccess::pawn(*s, Move(G8, F3, NB)), 0);
     EXPECT_EQ(HistoryTestAccess::pawn(*s, Move(G1, H3, NW)), 0);
     EXPECT_EQ(HistoryTestAccess::pawn(*s, Move(G1, F3, BW)), 0);
     const int bucket = HistoryTestAccess::pawnIndex(*s);
     ASSERT_TRUE(s->setFEN("rnbqkbnr/pppppppp/8/8/8/2N5/PPPPPPPP/R1BQKBNR w KQkq - 0 1"));
     ASSERT_EQ(HistoryTestAccess::pawnIndex(*s), bucket);
-    EXPECT_EQ(HistoryTestAccess::pawn(*s, m), 960);
+    EXPECT_EQ(HistoryTestAccess::pawn(*s, m), 1024);
     ASSERT_TRUE(s->setFEN("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"));
     ASSERT_NE(HistoryTestAccess::pawnIndex(*s), bucket);
     EXPECT_EQ(HistoryTestAccess::pawn(*s, m), 0);
@@ -295,7 +295,7 @@ TEST(QuietHistory, PawnHistoryChangesOrderingButNotSearchHistory) {
     auto s = historySearch();
     const Move m(G1, F3, NW);
     const U64 threats = History::enemyAttacks(s->m_position);
-    const int scores[][2] = {{-4096, -8192}, {-1, -2}, {0, 0}, {1, 4096}, {4096, 6144}, {16384, 12288}};
+    const int scores[][2] = {{-4096, -10004}, {-1, -2}, {0, 0}, {1, 4748}, {4096, 6692}, {16384, 12524}};
 
     for (const auto & [value, score] : scores) {
         HistoryTestAccess::pawn(*s, m) = value;
@@ -329,11 +329,11 @@ TEST(QuietHistory, PawnHistoryIgnoresIllegalQuietsButKeepsLegalTraining) {
     History::updateHistory(s.get(), moves, 2, 4, threats, legalQuiets);
 
     EXPECT_EQ(HistoryTestAccess::pawn(*s, illegal), 0);
-    EXPECT_EQ(HistoryTestAccess::pawn(*s, earlier), -160); // about a quarter of the malus
-    EXPECT_EQ(HistoryTestAccess::pawn(*s, best), 960);
+    EXPECT_EQ(HistoryTestAccess::pawn(*s, earlier), -224); // about a quarter of the malus
+    EXPECT_EQ(HistoryTestAccess::pawn(*s, best), 1024);
     // The existing main history is intentionally unaffected by this experiment.
-    EXPECT_EQ(HistoryTestAccess::quiet(*s, illegal), -704);
-    EXPECT_EQ(HistoryTestAccess::quiet(*s, earlier), -704);
+    EXPECT_EQ(HistoryTestAccess::quiet(*s, illegal), -1120);
+    EXPECT_EQ(HistoryTestAccess::quiet(*s, earlier), -1120);
 }
 
 TEST(QuietHistory, PawnHistoryTellsApartEveryFirstPawnMove) {

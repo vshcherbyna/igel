@@ -182,29 +182,29 @@ bool Time::evaluate(int ply)
 void Time::setIncrementLimits(int ply) {
 
     //
-    //  Share out the clock and the increments of up to 50 more moves, less 10 ms of overhead for each
+    //  Share out the clock and the increments of up to 47 more moves, less 6 ms of overhead for each
     //
 
     const double clock    = m_remainingTime;
-    const int    moves    = clock < 1000 ? static_cast<int>(clock * 0.05) : 50;
-    const double timeLeft = std::max(1.0, clock + m_increment * (moves - 1.0) - 10.0 * (moves + 2));
+    const int    moves    = clock < 1000 ? static_cast<int>(clock * 0.047) : 47;
+    const double timeLeft = std::max(1.0, clock + m_increment * (moves - 1.0) - 6.0 * (moves + 2));
 
     if (m_gameScale <= 0)
-        m_gameScale = 0.3272 * std::log10(timeLeft) - 0.4141;
+        m_gameScale = 0.3297 * std::log10(timeLeft) - 0.3729;
 
     //
     //  The share of a move grows with the ply
     //
 
     const double logClock = std::log10(std::max(1.0, clock) / 1000);
-    const double growth   = std::min(0.0029869 + 0.00033554 * logClock, 0.004905);
-    const double share    = std::min(0.012112 + std::pow(ply + 3.22713, 0.46866) * growth, 0.19404 * clock / timeLeft);
-    const double room     = std::min(std::max(3.3744 + 3.0608 * logClock, 3.1441) + ply / 12.352, 6.873);
-    const double soft     = std::max(1.0, share * m_gameScale * timeLeft);
+    const double growth   = std::min(0.0038279 + 0.00041055 * logClock, 0.004905);
+    const double share    = std::min(0.010744 + std::pow(ply + 6.88818, 0.46338) * growth, 0.2745 * clock / timeLeft);
+    const double room     = std::min(std::max(3.3744 + 3.0608 * logClock, 3.1441) + ply / 12.352, 7.532);
+    const double soft     = std::max(1.0, std::min(share * std::max(m_gameScale, 0.1) * timeLeft, 0.65 * clock));
 
     m_incremental = true;
     m_softLimit   = static_cast<U32>(soft + 0.5);
-    m_hardLimit   = static_cast<U32>(std::max(soft, std::min(0.8097 * clock - 10, room * soft)) + 0.5);
+    m_hardLimit   = static_cast<U32>(std::max(soft, std::min(0.7307 * clock - 6, room * soft)) + 0.5);
 }
 
 void Time::adjust(EVAL score, int depth)
@@ -328,19 +328,19 @@ double TimeFactor::update(EVAL score, int stability, int bestMoveChanges, int be
         std::fill_n(m_scores, 4, score);
     }
 
-    m_changes   = m_changes / 2 + bestMoveChanges;
-    m_reduction = std::clamp(0.25418 + 0.077585 * stability, 0.629, 1.544);
+    m_changes   = m_changes * 417 / 1024 + bestMoveChanges;
+    m_reduction = std::clamp(0.20141 + 0.082815 * stability, 0.592, 1.446);
 
     //
     //  More time when the score falls or the best move changes, less when the best move is old or took nearly all nodes
     //
 
-    const double falling     = std::clamp(0.1148 + 0.023 * (m_prevAverage - score) + 0.011 * (m_scores[m_iterations % 4] - score), 0.576, 1.728);
-    const double instability = 1.077 + 2.229 * m_changes;
-    const double reduction   = (1.468 + m_prevReduction) / (2.284 * m_reduction);
-    const double effort      = std::min(1.64225 - 0.00088819 * bestMoveShare, 0.838);
+    const double falling     = std::clamp(0.2836 + 0.02174 * (m_prevAverage - score) + 0.01587 * (m_scores[m_iterations % 4] - score), 0.586, 2.072);
+    const double instability = 1.145 + 2.357 * m_changes;
+    const double reduction   = (1.184 + m_prevReduction) / (2.294 * m_reduction);
+    const double effort      = std::min(1.51098 - 0.00082309 * bestMoveShare, 0.868);
 
-    m_average                    = (m_average + score) / 2;
+    m_average                    = (m_average * 426 + score * 598) / 1024;
     m_scores[m_iterations++ % 4] = score;
 
     return falling * instability * reduction * effort;
