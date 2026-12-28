@@ -189,8 +189,16 @@ void Time::setIncrementLimits(int ply) {
     const int    moves    = clock < 1000 ? static_cast<int>(clock * 0.047) : 47;
     const double timeLeft = std::max(1.0, clock + m_increment * (moves - 1.0) - 6.0 * (moves + 2));
 
-    if (m_gameScale <= 0)
+    if (m_gameScale <= 0) {
         m_gameScale = 0.3297 * std::log10(timeLeft) - 0.3729;
+
+        //
+        //  Spend less if the increment is small
+        //
+
+        if (clock > 250.0 * m_increment)
+            m_gameScale = std::min(m_gameScale, 1.26);
+    }
 
     //
     //  The share of a move grows with the ply
