@@ -162,7 +162,7 @@ private:
     HOT_FUNCTION int NnueEvaluate(Position & pos);
 
 public:
-    static constexpr int Tempo = 20;
+    static constexpr int Tempo = 24;
 };
 
 #endif // NNUE_H

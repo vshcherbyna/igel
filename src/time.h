@@ -95,8 +95,8 @@ public:
 private:
     double m_average       = CHECKMATE_SCORE;
     double m_prevAverage   = CHECKMATE_SCORE;
-    double m_reduction     = 0.85;
-    double m_prevReduction = 0.85;
+    double m_reduction     = 0.582;
+    double m_prevReduction = 0.582;
     double m_changes       = 0;
     EVAL   m_scores[4]     = {};
     int    m_iterations    = 0;

@@ -141,7 +141,7 @@ private:
     HOT_FUNCTION EVAL qSearch(EVAL alpha, EVAL beta, int ply, int depth, bool isNull = false);
     FORCE_INLINE int extensionRequired(bool inCheck, bool onPV, int cmhistory, int fmhistory)
     {
-        if (!onPV && cmhistory >= 10632 && fmhistory >= 10632)
+        if (!onPV && cmhistory >= 10370 && fmhistory >= 10370)
             return 1;
         else if (inCheck)
             return 1;
@@ -230,12 +230,12 @@ private:
 
     static constexpr int m_correctionHistoryLimit = 1024;
 
-    static constexpr int s_pawnWeight         = 8774;
-    static constexpr int s_minorWeight        = 2480;
-    static constexpr int s_nonPawnWhiteWeight = 6981;
-    static constexpr int s_nonPawnBlackWeight = 9776;
-    static constexpr int s_cont2Weight        = 9524;
-    static constexpr int s_cont4Weight        = 2259;
+    static constexpr int s_pawnWeight         = 9042;
+    static constexpr int s_minorWeight        = 2568;
+    static constexpr int s_nonPawnWhiteWeight = 6583;
+    static constexpr int s_nonPawnBlackWeight = 9509;
+    static constexpr int s_cont2Weight        = 10287;
+    static constexpr int s_cont4Weight        = 2129;
     static constexpr int s_noPrevMoveBias     = 150033;
     static constexpr int s_correctionGrain    = 294912;
 
@@ -265,14 +265,14 @@ private:
     static constexpr int m_lmpDepth = 8;
     static constexpr int m_lmpPruningTable[2][9] =
     {
-        {  0,  1,  2,  2,  5,  9, 13, 18, 25 },
-        {  0,  5,  7,  8, 13, 21, 29, 39, 51 },
+        {  0,  3,  3,  2,  5,  9, 14, 19, 27 },
+        {  0,  5,  8,  7, 11, 18, 25, 34, 45 },
     };
-    static constexpr int m_cmpDepth[]        = { 3, 2           };
-    static constexpr int m_cmpHistoryLimit[] = { -1158, -868    };
-    static constexpr int m_fmpDepth[]        = { 3, 2           };
-    static constexpr int m_fmpHistoryLimit[] = { -2307, -3995   };
-    static constexpr int m_fpHistoryLimit[]  = { 12308, 5432    };
+    static constexpr int m_cmpDepth[]        = { 1, 1           };
+    static constexpr int m_cmpHistoryLimit[] = { -1985, -725    };
+    static constexpr int m_fmpDepth[]        = { 1, 1           };
+    static constexpr int m_fmpHistoryLimit[] = { -2216, -4845   };
+    static constexpr int m_fpHistoryLimit[]  = { 10771, 5147    };
     bool m_terminateSmp;
     int m_level;
     U32 m_hitTime;

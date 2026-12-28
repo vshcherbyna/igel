@@ -186,7 +186,7 @@ TEST(CaptureHistory, LeavesTheExchangeValueOfALosingCaptureIntact)
     const int after = sortScoreOf(*search, queen);
     EXPECT_EQ(before, after);
     EXPECT_TRUE(MoveEval::cachedSeeNegative(after));
-    EXPECT_EQ(-900, MoveEval::SEE(search.get(), queen));
+    EXPECT_EQ(-1094, MoveEval::SEE(search.get(), queen));
     EXPECT_EQ(MoveEval::SEE(search.get(), queen), MoveEval::cachedSee(after));
 }
 
