@@ -45,8 +45,8 @@ TEST(TimeManagement, IncrementGame) {
     // The scale has a ceiling if the increment is small
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "1800000", "winc", "3000"}, true, 16));
-    EXPECT_EQ(77315u, time.getSoftLimit());
-    EXPECT_EQ(582337u, time.getHardLimit());
+    EXPECT_EQ(61361u, time.getSoftLimit());
+    EXPECT_EQ(462172u, time.getHardLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "1800000", "winc", "18000"}, true, 16));
@@ -60,7 +60,7 @@ TEST(TimeManagement, IncrementGame) {
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "750101", "winc", "3000"}, true, 16));
-    EXPECT_EQ(35422u, time.getSoftLimit());
+    EXPECT_EQ(28112u, time.getSoftLimit());
 }
 
 TEST(TimeManagement, FirstClockOfAGameSetsItsScale) {
@@ -77,7 +77,7 @@ TEST(TimeManagement, FirstClockOfAGameSetsItsScale) {
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "1800000", "winc", "3000"}, true, 16));
     ASSERT_TRUE(time.parseTime({"go", "wtime", "180000", "winc", "3000"}, true, 52));
-    EXPECT_EQ(16874u, time.getSoftLimit());
+    EXPECT_EQ(13392u, time.getSoftLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "180000", "winc", "3000"}, true, 52));

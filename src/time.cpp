@@ -197,7 +197,7 @@ void Time::setIncrementLimits(int ply) {
         //
 
         if (clock > 250.0 * m_increment)
-            m_gameScale = std::min(m_gameScale, 1.26);
+            m_gameScale = std::min(m_gameScale, 1.0);
     }
 
     //
