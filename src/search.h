@@ -96,6 +96,7 @@ class Search
     friend class GenWorker;
 #if defined(UNIT_TEST)
     friend struct HistoryTestAccess;
+    friend struct TimeTestAccess;
 #endif
 
 public:
