@@ -1662,12 +1662,12 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             bestMoveShare = static_cast<int>(1000 * bestMoveNodes / std::max<NODES>(m_nodes, 1));
         }
 
-        const auto incremental = m_time.isIncremental();
-        const auto factor      = timeFactor.update(m_score, bestMoveStability, m_bestMoveChanges, bestMoveShare);
-        U64 softLimit          = m_time.getSoftLimit();
-        m_bestMoveChanges      = 0;
+        const auto dynamic = m_time.isDynamic();
+        const auto factor  = timeFactor.update(m_score, bestMoveStability, m_bestMoveChanges, bestMoveShare);
+        U64 softLimit      = m_time.getSoftLimit();
+        m_bestMoveChanges  = 0;
 
-        if (incremental)
+        if (dynamic)
             softLimit = static_cast<U64>(std::ceil(softLimit * factor));
         else {
             softLimit = softLimit * (130 - 5 * std::min(bestMoveStability, 10)) / 100;
@@ -1690,7 +1690,7 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //  Past 62% of the time only every fourth iteration goes deeper
         //
 
-        deepen = !incremental || dt <= softLimit * 631 / 1024 || ++lateIterations % 4 == 0;
+        deepen = !dynamic || dt <= softLimit * 631 / 1024 || ++lateIterations % 4 == 0;
     }
 
     //
@@ -1749,7 +1749,8 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
     //  Only a move played on the clock counts for the time of the next one
     //
 
-    if (m_time.isIncremental()) {
+    if (m_time.isDynamic()) {
+        m_time.onMove(GetProcTime() - m_t0);
         m_timeFactor     = timeFactor;
         Time::instance() = m_time;
     }

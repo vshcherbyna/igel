@@ -41,11 +41,12 @@ public:
 
 public:
     void onNewGame();
+    void onMove(U32 elapsed);
     void adjust(EVAL score, int depth);
     void resetAdjustment();
     bool parseTime(const std::vector<std::string> & cmdline, bool whiteSide, int ply = 0);
     TimeControl getTimeMode();
-    bool isIncremental();
+    bool isDynamic();
     bool isOver(U32 elapsed, U64 softLimit);
     void setPonderMode(bool ponder);
     U32 getSoftLimit();
@@ -57,8 +58,7 @@ private:
     void reset();
     bool evaluate(int ply);
     void setIncrementLimits(int ply);
-    U32 getEnemyLowTimeBonus();
-    U32 getMiddleGameTimeBonus(U32 remainingTime, U32 hardLimit);
+    void setCyclicLimits(int ply);
 
 private:
     U32 m_softLimit;
@@ -66,20 +66,21 @@ private:
 
 private:
     bool m_infinite;
-    bool m_incremental;
+    bool m_dynamic;
     U32 m_movetime,
         m_increment,
         m_moves,
         m_depth,
         m_nodes,
-        m_remainingTime,
-        m_remainingEnemyTime;
+        m_remainingTime;
 
 private:
     bool m_onPv;
     EVAL m_prevScore;
-    U32  m_movesPlayed;
     double m_gameScale;
+    double m_overhead;
+    double m_clockLeft;
+    int m_ply;
 };
 
 //

@@ -28,7 +28,7 @@
 TEST(TimeManagement, IncrementGame) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "btime", "1000", "winc", "100"}, true, 16));
-    EXPECT_TRUE(time.isIncremental());
+    EXPECT_TRUE(time.isDynamic());
     EXPECT_EQ(408u, time.getSoftLimit());
     EXPECT_EQ(3072u, time.getHardLimit());
 
@@ -63,6 +63,172 @@ TEST(TimeManagement, IncrementGame) {
     EXPECT_EQ(28112u, time.getSoftLimit());
 }
 
+TEST(TimeManagement, MovesToGo) {
+    struct Case { const char * clock; const char * increment; const char * moves; int ply; U32 softLimit; U32 hardLimit; };
+
+    // The first and later moves of a period, the second period, long clocks, more moves than are planned for, an increment, and short clocks
+    const Case cases[] = {
+        {"10000", "0", "40", 16, 268, 1715}, {"5000", "0", "20", 56, 229, 1323}, {"1300", "0", "5", 86, 222, 757}, {"600", "0", "2", 92, 229, 359}, {"300", "0", "1", 94, 130, 140},
+        {"10200", "0", "40", 96, 448, 2616}, {"60000", "0", "40", 16, 2205, 13390}, {"900000", "0", "40", 16, 43813, 250377}, {"60000", "0", "80", 16, 2162, 13177}, {"10000", "100", "40", 16, 395, 2361},
+        {"1000", "0", "40", 16, 10, 71}, {"500", "0", "20", 56, 7, 50}, {"250", "0", "5", 86, 13, 64}
+    };
+
+    for (const auto & [clock, increment, moves, ply, softLimit, hardLimit] : cases) {
+        Time time;
+        ASSERT_TRUE(time.parseTime({"go", "wtime", clock, "btime", "100", "winc", increment, "movestogo", moves}, true, ply));
+        EXPECT_TRUE(time.isDynamic());
+        EXPECT_EQ(softLimit, time.getSoftLimit()) << clock << " + " << increment << ", " << moves << " to go";
+        EXPECT_EQ(hardLimit, time.getHardLimit()) << clock << " + " << increment << ", " << moves << " to go";
+
+        // Score drops act through TimeFactor
+        time.adjust(100, 7);
+        time.adjust(60, 8);
+        EXPECT_EQ(softLimit, time.getSoftLimit());
+    }
+}
+
+TEST(TimeManagement, MovesToGoValues) {
+    const std::pair<std::string, U32> values[] = {
+        {"20", 520}, {"20junk", 520}, {"47", 260}, {"48", 260}, {"2147483648", 260}, {"4294967298", 260}, {"99999999999999999999", 260}
+    };
+
+    for (const auto & [text, softLimit] : values) {
+        Time time;
+        ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "movestogo", text}, true, 16));
+        EXPECT_EQ(softLimit, time.getSoftLimit()) << text;
+    }
+
+    // None to go, a number below zero and no number at all are the same as no keyword
+    const std::vector<std::string> lines[] = {
+        {"go", "wtime", "9850", "movestogo", "0"}, {"go", "wtime", "9850", "movestogo", "-5"}, {"go", "wtime", "9850", "movestogo"}, {"go", "movestogo", "wtime", "9850"}
+    };
+
+    for (const auto & line : lines) {
+        Time time;
+        ASSERT_TRUE(time.parseTime(line, true, 16));
+        EXPECT_FALSE(time.isDynamic());
+        EXPECT_EQ(750u, time.getHardLimit());
+    }
+
+    // A limit behind an empty one is still read, and needs its number
+    Time time;
+    ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "movestogo", "depth", "8"}, true, 16));
+    EXPECT_EQ(Time::TimeControl::DepthLimit, time.getTimeMode());
+    EXPECT_EQ(8u, time.getDepthLimit());
+
+    for (const auto limit : { "depth", "nodes", "movetime" })
+        EXPECT_FALSE(time.parseTime({"go", "wtime", "9850", "movestogo", limit}, true, 16)) << limit;
+}
+
+//
+//  The soft limit with 1 s for 20 moves, after moves that took 20 ms each and cost this much more
+//
+
+static U32 softLimitAfterMoves(const std::vector<int> & overheads, int increment = 0) {
+    Time time;
+    int  moves = 20 + static_cast<int>(overheads.size());
+    int  ply   = 56 - 2 * static_cast<int>(overheads.size());
+    int  clock = 1000;
+
+    for (const auto overhead : overheads)
+        clock += 20 + overhead - increment;
+
+    for (const auto overhead : overheads) {
+        EXPECT_TRUE(time.parseTime({"go", "wtime", std::to_string(clock), "winc", std::to_string(increment), "movestogo", std::to_string(moves--)}, true, ply));
+        time.onMove(20);
+        clock -= 20 + overhead - increment;
+        ply   += 2;
+    }
+
+    EXPECT_TRUE(time.parseTime({"go", "wtime", std::to_string(clock), "winc", std::to_string(increment), "movestogo", std::to_string(moves)}, true, ply));
+    return time.getSoftLimit();
+}
+
+TEST(TimeManagement, OverheadOfAMove) {
+    EXPECT_EQ(27u, softLimitAfterMoves({}));
+    EXPECT_EQ(27u, softLimitAfterMoves(std::vector<int>(20, 6)));
+    EXPECT_EQ(30u, softLimitAfterMoves(std::vector<int>(20, 3)));
+    EXPECT_EQ(33u, softLimitAfterMoves(std::vector<int>(20, 0)));
+
+    // More than 6 ms count as 6, and a clock that goes up as none
+    EXPECT_EQ(27u, softLimitAfterMoves(std::vector<int>(20, 15)));
+    EXPECT_EQ(33u, softLimitAfterMoves(std::vector<int>(20, -10)));
+
+    // An increment is no overhead
+    EXPECT_EQ(softLimitAfterMoves({}, 10), softLimitAfterMoves(std::vector<int>(20, 6), 10));
+
+    // It falls step by step and goes up at once
+    std::vector<int> overheads(3, 0);
+    EXPECT_EQ(30u, softLimitAfterMoves(overheads));
+    overheads.resize(20);
+    overheads.back() = 6;
+    EXPECT_EQ(27u, softLimitAfterMoves(overheads));
+}
+
+TEST(TimeManagement, OnlyTheNextMoveShowsAnOverhead) {
+    const auto softLimit = [](Time time, const std::string & moves, int ply) {
+        EXPECT_TRUE(time.parseTime({"go", "wtime", "1000", "movestogo", moves}, true, ply));
+        return time.getSoftLimit();
+    };
+
+    Time time;
+    ASSERT_TRUE(time.parseTime({"go", "wtime", "1000", "movestogo", "20"}, true, 16));
+    time.onMove(0);
+
+    // The next move of the same side and period shows that this one cost nothing, others show nothing
+    EXPECT_GT(softLimit(time, "19", 18), softLimit(Time(), "19", 18));
+    EXPECT_EQ(softLimit(time, "19", 17), softLimit(Time(), "19", 17));
+    EXPECT_EQ(softLimit(time, "18", 18), softLimit(Time(), "18", 18));
+    EXPECT_EQ(softLimit(time, "40", 18), softLimit(Time(), "40", 18));
+
+    // A new game forgets it
+    ASSERT_TRUE(time.parseTime({"go", "wtime", "1000", "movestogo", "19"}, true, 18));
+    time.onNewGame();
+    EXPECT_EQ(softLimit(time, "18", 20), softLimit(Time(), "18", 20));
+
+    // Two plies after the largest ones is no move
+    for (const auto & [ply, wrapped] : { std::pair(INT32_MAX - 1, INT32_MIN), std::pair(INT32_MAX, INT32_MIN + 1) }) {
+        Time last;
+        ASSERT_TRUE(last.parseTime({"go", "wtime", "1000", "movestogo", "20"}, true, ply));
+        last.onMove(0);
+        ASSERT_TRUE(last.parseTime({"go", "wtime", "1000", "movestogo", "19"}, true, wrapped));
+        EXPECT_EQ(softLimit(last, "20", 56), softLimit(Time(), "20", 56));
+    }
+}
+
+TEST(TimeManagement, IncrementsAfterMovesToGo) {
+    Time time;
+
+    for (int moves = 20; moves > 0; --moves) {
+        ASSERT_TRUE(time.parseTime({"go", "wtime", "1000", "movestogo", std::to_string(moves)}, true, 96 - 2 * moves));
+        time.onMove(0);
+    }
+
+    // These moves cost nothing, but the limits are those of a game with an increment
+    ASSERT_TRUE(time.parseTime({"go", "wtime", "1000", "winc", "10"}, true, 96));
+    EXPECT_EQ(28u, time.getSoftLimit());
+    EXPECT_EQ(213u, time.getHardLimit());
+}
+
+TEST(TimeManagement, EveryMoveToGoGetsItsPart) {
+    for (const int period : { 5, 20, 40, 60 }) {
+        for (const int percent : { 100, 125, 150 }) {
+            U32 clock = 250 * period;
+
+            // Moves that take this much of the soft limit leave time for the last one
+            for (int moves = period; moves > 0; --moves) {
+                Time time;
+                ASSERT_TRUE(time.parseTime({"go", "wtime", std::to_string(clock), "movestogo", std::to_string(moves)}, true, 16 + 2 * (period - moves)));
+                ASSERT_GE(time.getSoftLimit(), 30u) << moves << " of " << period << " to go, " << percent << "%";
+                clock -= std::min(time.getSoftLimit() * percent / 100, time.getHardLimit());
+            }
+
+            EXPECT_GE(clock, 80u);
+            EXPECT_LE(clock, 210u);
+        }
+    }
+}
+
 TEST(TimeManagement, FirstClockOfAGameSetsItsScale) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "2000", "winc", "100"}, true, 80));
@@ -84,8 +250,8 @@ TEST(TimeManagement, FirstClockOfAGameSetsItsScale) {
     EXPECT_EQ(19299u, time.getSoftLimit());
 }
 
-TEST(TimeManagement, FixedLimitsLeaveTheScaleAlone) {
-    for (const auto limit : { "depth", "nodes" }) {
+TEST(TimeManagement, OtherLimitsLeaveTheScaleAlone) {
+    for (const auto limit : { "depth", "nodes", "movestogo" }) {
         Time time;
         ASSERT_TRUE(time.parseTime({"go", "wtime", "2000", "winc", "100", limit, "1"}, true, 16));
         ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "winc", "100"}, true, 16));
@@ -94,18 +260,24 @@ TEST(TimeManagement, FixedLimitsLeaveTheScaleAlone) {
 }
 
 TEST(TimeManagement, LimitsStayInsideTheClock) {
-    for (const auto increment : { "1", "100", "30000", "4294967295" }) {
-        Time time;
-        ASSERT_TRUE(time.parseTime({"go", "wtime", "10800000", "winc", increment}, true, 0));
+    for (const auto increment : { "0", "1", "100", "30000", "4294967295" }) {
+        for (const auto moves : { "0", "1", "2", "5", "40", "4294967295" }) {
+            Time time;
+            ASSERT_TRUE(time.parseTime({"go", "wtime", "10800000", "winc", increment}, true, 0));
 
-        for (U32 clock = 0; clock < 20000; clock += clock < 2000 ? 1 : 97) {
-            const U32 usable = clock > 200 ? clock - 100 : clock / 2;
+            for (U32 clock = 0; clock < 20000; clock += clock < 2000 ? 1 : 97) {
+                const U32 usable = clock > 200 ? clock - 100 : clock / 2;
 
-            for (int ply : { 0, 80, 1000 }) {
-                ASSERT_TRUE(time.parseTime({"go", "wtime", std::to_string(clock), "winc", increment}, true, ply));
-                ASSERT_GE(time.getSoftLimit(), 1u);
-                ASSERT_GE(time.getHardLimit(), time.getSoftLimit());
-                ASSERT_LE(time.getHardLimit(), usable * 74 / 100 + 1) << clock << " + " << increment;
+                for (int ply : { 0, 80, 1000 }) {
+                    ASSERT_TRUE(time.parseTime({"go", "wtime", std::to_string(clock), "winc", increment, "movestogo", moves}, true, ply));
+
+                    if (!time.isDynamic())
+                        continue;
+
+                    ASSERT_GE(time.getSoftLimit(), 1u);
+                    ASSERT_GE(time.getHardLimit(), time.getSoftLimit());
+                    ASSERT_LE(time.getHardLimit(), usable * 74 / 100 + 1) << clock << " + " << increment << ", " << moves << " to go";
+                }
             }
         }
     }
@@ -135,7 +307,7 @@ TEST(TimeManagement, IncrementValues) {
 
     // An increment below zero is none
     ASSERT_TRUE(time.parseTime({"go", "btime", "9850", "binc", "-1"}, false, 17));
-    EXPECT_FALSE(time.isIncremental());
+    EXPECT_FALSE(time.isDynamic());
     EXPECT_EQ(750u, time.getHardLimit());
 
     // The largest one and anything beyond it are the same
@@ -150,44 +322,30 @@ TEST(TimeManagement, IncrementValues) {
 
 TEST(TimeManagement, MissingValueIsSkipped) {
     const std::vector<std::string> lines[] = {
-        {"go", "wtime", "9850", "winc"}, {"go", "wtime", "9850", "binc"}, {"go", "wtime", "9850", "btime"}, {"go", "winc", "binc", "btime", "wtime", "9850"}
+        {"go", "wtime", "9850", "winc"}, {"go", "wtime", "9850", "binc"}, {"go", "wtime", "9850", "btime"}, {"go", "btime", "binc", "winc", "wtime", "9850"}
     };
 
     for (const auto & line : lines) {
         Time time;
         ASSERT_TRUE(time.parseTime(line, true, 16));
-        EXPECT_FALSE(time.isIncremental());
+        EXPECT_FALSE(time.isDynamic());
         EXPECT_EQ(750u, time.getHardLimit());
     }
 
-    // The clock after an empty increment is read: it adds a tenth of the lead
     Time time;
-    ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "winc", "btime", "5000", "movestogo", "20"}, true));
-    EXPECT_EQ(1477u, time.getHardLimit());
-
     ASSERT_TRUE(time.parseTime({"go", "wtime"}, true));
     EXPECT_EQ(0u, time.getHardLimit());
 }
 
 TEST(TimeManagement, LargestCyclicClocks) {
     for (const auto clock : { "2147483647", "3000000100", "4294967295" }) {
-        for (const auto increment : { "202", "1000000000", "4294967295" }) {
-            for (const auto moves : { "1", "2", "40" }) {
+        for (const auto increment : { "0", "202", "1000000000", "4294967295" }) {
+            for (const auto moves : { "1", "2", "40", "4294967295" }) {
                 Time time;
-                ASSERT_TRUE(time.parseTime({"go", "wtime", clock, "btime", "400000000", "winc", increment, "movestogo", moves}, true));
-                ASSERT_GE(time.getHardLimit(), 2147483547u / 40);
-                ASSERT_LE(time.getHardLimit(), 2147483547u);
-                ASSERT_EQ(time.getHardLimit() / 2, time.getSoftLimit());
-
-                // A falling score stretches the soft limit as far as the hard one
-                for (int depth = 7; depth < 12; ++depth) {
-                    const U32 softLimit = time.getSoftLimit();
-                    time.adjust(-40 * depth, depth);
-                    ASSERT_GE(time.getSoftLimit(), softLimit);
-                    ASSERT_LE(time.getSoftLimit(), time.getHardLimit());
-                }
-
-                ASSERT_EQ(time.getHardLimit(), time.getSoftLimit());
+                ASSERT_TRUE(time.parseTime({"go", "wtime", clock, "winc", increment, "movestogo", moves}, true));
+                ASSERT_GE(time.getSoftLimit(), 2147483547u / 50);
+                ASSERT_GE(time.getHardLimit(), time.getSoftLimit());
+                ASSERT_LE(time.getHardLimit(), 2147483547u / 100 * 74);
             }
         }
     }
@@ -206,6 +364,12 @@ TEST(TimeManagement, LowClockKeepsHalf) {
     ASSERT_TRUE(time.parseTime({"go", "wtime", "100", "winc", "100"}, true, 120));
     EXPECT_EQ(31u, time.getHardLimit());
 
+    ASSERT_TRUE(time.parseTime({"go", "wtime", "201", "movestogo", "1"}, true, 94));
+    EXPECT_EQ(68u, time.getHardLimit());
+
+    ASSERT_TRUE(time.parseTime({"go", "wtime", "200", "movestogo", "1"}, true, 94));
+    EXPECT_EQ(67u, time.getHardLimit());
+
     ASSERT_TRUE(time.parseTime({"go", "wtime", "150"}, true, 120));
     EXPECT_EQ(11u, time.getHardLimit());
 }
@@ -213,7 +377,7 @@ TEST(TimeManagement, LowClockKeepsHalf) {
 TEST(TimeManagement, OtherControlsKeepTheirLimits) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850"}, true, 16));
-    EXPECT_FALSE(time.isIncremental());
+    EXPECT_FALSE(time.isDynamic());
     EXPECT_EQ(125u, time.getSoftLimit());
     EXPECT_EQ(750u, time.getHardLimit());
 
@@ -221,32 +385,30 @@ TEST(TimeManagement, OtherControlsKeepTheirLimits) {
     time.adjust(60, 8);
     EXPECT_EQ(187u, time.getSoftLimit());
 
-    ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "movestogo", "20"}, true, 16));
-    EXPECT_FALSE(time.isIncremental());
-    EXPECT_EQ(402u, time.getSoftLimit());
-    EXPECT_EQ(805u, time.getHardLimit());
-
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "movetime", "500"}, true, 16));
-    EXPECT_FALSE(time.isIncremental());
+    EXPECT_FALSE(time.isDynamic());
     EXPECT_EQ(500u, time.getSoftLimit());
     EXPECT_EQ(500u, time.getHardLimit());
 }
 
-TEST(TimeManagement, OnlyATimeLimitIsIncremental) {
+TEST(TimeManagement, OnlyATimeLimitIsDynamic) {
     Time time;
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "depth", "8"}, true));
-    EXPECT_FALSE(time.isIncremental());
+    EXPECT_FALSE(time.isDynamic());
 
     ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "winc", "100", "nodes", "1000"}, true));
-    EXPECT_FALSE(time.isIncremental());
+    EXPECT_FALSE(time.isDynamic());
+
+    ASSERT_TRUE(time.parseTime({"go", "wtime", "9850", "movestogo", "20", "depth", "8"}, true));
+    EXPECT_FALSE(time.isDynamic());
 
     ASSERT_TRUE(time.parseTime({"go", "infinite"}, true));
-    EXPECT_FALSE(time.isIncremental());
+    EXPECT_FALSE(time.isDynamic());
 
     ASSERT_TRUE(time.parseTime({"go", "ponder", "wtime", "9850", "winc", "100"}, true));
-    EXPECT_TRUE(time.isIncremental());
+    EXPECT_TRUE(time.isDynamic());
     time.setPonderMode(true);
-    EXPECT_FALSE(time.isIncremental());
+    EXPECT_FALSE(time.isDynamic());
 }
 
 TEST(TimeManagement, HardLimitEndsTheMove) {
@@ -314,6 +476,87 @@ TEST(TimeManagement, OnlyAPlayedMoveSetsTheScale) {
     EXPECT_EQ(408u, softLimitAfterPonder(false, true));
     EXPECT_EQ(359u, softLimitAfterPonder(true, true));
     EXPECT_EQ(359u, softLimitAfterPonder(true, false));
+}
+
+struct TimeTestAccess {
+    // How much of its soft limit the next move gets after a first iteration that is far above every earlier score
+    static double nextFactor(const Search & search) {
+        auto factor = search.m_timeFactor;
+        factor.start();
+        return factor.update(1000, 0, 0, 0);
+    }
+};
+
+//
+//  A move with moves to go counts for the time of the next one, whatever its control, until a new game starts
+//
+
+TEST(TimeManagement, FactorOutlastsTheControl) {
+    InitBitboards();
+    Position::InitHashNumbers();
+    if (!Evaluator::initEval())
+        GTEST_SKIP() << "no usable embedded network; this check needs a real evaluation";
+
+    ASSERT_TRUE(TTable::instance().setHashSize(16, 1));
+
+    auto search = std::make_unique<Search>();
+    search->m_principalSearcher = true;
+    search->setInitialPosition();
+
+    const auto play = [&](const std::vector<std::string> & line) {
+        Time time;
+        EXPECT_TRUE(time.parseTime(line, true, 16));
+        testing::internal::CaptureStdout();
+        search->startSearch(time, 1, false);
+        testing::internal::GetCapturedStdout();
+        return TimeTestAccess::nextFactor(*search);
+    };
+
+    const auto first = TimeTestAccess::nextFactor(*search);
+    EXPECT_EQ(first, play({"go", "depth", "1"}));
+    EXPECT_GT(first, play({"go", "wtime", "100", "movestogo", "1"}));
+
+    search->clearStacks();
+    EXPECT_EQ(first, TimeTestAccess::nextFactor(*search));
+}
+
+//
+//  The clock that a search leaves is the one that the next move expects
+//
+
+TEST(TimeManagement, SearchTimeIsNoOverhead) {
+    InitBitboards();
+    Position::InitHashNumbers();
+    if (!Evaluator::initEval())
+        GTEST_SKIP() << "no usable embedded network; this check needs a real evaluation";
+
+    ASSERT_TRUE(TTable::instance().setHashSize(16, 1));
+
+    auto search = std::make_unique<Search>();
+    search->m_principalSearcher = true;
+    search->setInitialPosition();
+
+    // A busy machine can delay a single move
+    auto shorter = true;
+
+    for (int i = 0; i < 20 && shorter; ++i) {
+        Time time, fresh;
+        ASSERT_TRUE(time.parseTime({"go", "wtime", "2000", "movestogo", "20"}, true, 16));
+
+        const auto start = GetProcTime();
+        testing::internal::CaptureStdout();
+        search->startSearch(time, 1, false);
+        testing::internal::GetCapturedStdout();
+        const auto clock = std::to_string(2000 - (GetProcTime() - start));
+
+        time = Time::instance();
+        ASSERT_TRUE(time.parseTime({"go", "wtime", clock, "movestogo", "19"}, true, 18));
+        ASSERT_TRUE(fresh.parseTime({"go", "wtime", clock, "movestogo", "19"}, true, 18));
+        shorter = time.getSoftLimit() <= fresh.getSoftLimit();
+    }
+
+    Time::instance().onNewGame();
+    EXPECT_FALSE(shorter);
 }
 
 //
