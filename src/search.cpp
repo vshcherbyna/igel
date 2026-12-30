@@ -1574,12 +1574,12 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
         //  Make a search
         //
 
-        EVAL aspiration = m_depth >= 4 ? 10 : CHECKMATE_SCORE;
+        const auto useAsp = m_depth >= 4 && std::abs(m_score) < 2500;
+        EVAL aspiration   = useAsp ? 10 + (m_score * m_score) / 12000 : CHECKMATE_SCORE;
+        EVAL alpha        = useAsp ? std::max(m_score - aspiration, -CHECKMATE_SCORE) : -CHECKMATE_SCORE;
+        EVAL beta         = useAsp ? std::min(m_score + aspiration, CHECKMATE_SCORE) : CHECKMATE_SCORE;
 
-        EVAL alpha = std::max(m_score - aspiration, -CHECKMATE_SCORE);
-        EVAL beta  = std::min(m_score + aspiration, CHECKMATE_SCORE);
-
-        while (aspiration <= CHECKMATE_SCORE) {
+        while (true) {
             auto score = abSearch(alpha, beta, m_depth, 0, false, true, false);
 
             if (m_flags & SEARCH_TERMINATED)
@@ -1601,16 +1601,21 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
                 m_pvSelDepth = m_selDepth;
             }
 
-            aspiration += 2 + aspiration * 513 / 1024;
-            if (m_score <= alpha)
-            {
-                beta = (alpha + beta) / 2;
-                alpha = std::max(m_score - aspiration, -CHECKMATE_SCORE);
-            }
-            else if (m_score >= beta)
-                beta = std::min(m_score + aspiration, CHECKMATE_SCORE);
-            else
+            if (m_score > alpha && m_score < beta)
                 break;
+
+            if (alpha <= -CHECKMATE_SCORE && beta >= CHECKMATE_SCORE)
+                break;
+
+            aspiration += 2 + aspiration * 513 / 1024;
+            const auto full = aspiration >= 1200 || std::abs(m_score) >= 2500;
+
+            if (m_score <= alpha) {
+                beta  = full ? CHECKMATE_SCORE : (alpha + beta) / 2;
+                alpha = full ? -CHECKMATE_SCORE : std::max(m_score - aspiration, -CHECKMATE_SCORE);
+            }
+            else
+                beta = full ? CHECKMATE_SCORE : std::min(m_score + aspiration, CHECKMATE_SCORE);
         }
 
         if (m_flags & SEARCH_TERMINATED)
