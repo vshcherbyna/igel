@@ -157,6 +157,8 @@ void Uci::onUci()
 
     std::cout << "option name UCI_Chess960 type check default false" << std::endl;
 
+    std::cout << "option name Ceiling type spin default 0 min 0 max 200" << std::endl;
+
     std::cout << "uciok" << std::endl;
 }
 
@@ -400,6 +402,16 @@ void Uci::onSetOption(commandParams params)
         ; // nothing to do, we are stateless here
     else if (name == "UCI_Chess960")
         g_uci_chess960 = (value == "true" || value == "True" || value == "TRUE" || value == "1");
+    else if (name == "Ceiling") {
+        int ceiling = 0;
+        auto end    = value.data() + value.size();
+        auto result = std::from_chars(value.data(), end, ceiling);
+
+        if (result.ec != std::errc() || result.ptr != end || ceiling < 0 || ceiling > 200)
+            std::cout << "Unable set ceiling value. Make sure number is correct" << std::endl;
+        else
+            Time::ceiling = ceiling;
+    }
     else
         std::cout << "Unknown option " << name << std::endl;
 }

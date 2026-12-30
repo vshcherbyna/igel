@@ -54,6 +54,9 @@ public:
     U32 getDepthLimit();
     U32 getNodesLimit();
 
+public:
+    static int ceiling;
+
 private:
     void reset();
     bool evaluate(int ply);
@@ -81,6 +84,7 @@ private:
     double m_overhead;
     double m_clockLeft;
     int m_ply;
+    double m_clockScale;
 };
 
 //

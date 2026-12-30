@@ -48,7 +48,13 @@ static double timeScale(double time) {
     return 0.3297 * std::log10(time) - 0.3729;
 }
 
-Time::Time() : m_gameScale(0), m_overhead(6), m_clockLeft(0), m_ply(0)
+//
+//  For the test only: the ceiling on the game scale in percent, 0 for the rules of 3.9.16
+//
+
+int Time::ceiling = 0;
+
+Time::Time() : m_gameScale(0), m_overhead(6), m_clockLeft(0), m_ply(0), m_clockScale(1)
 {
     reset();
 }
@@ -167,8 +173,23 @@ bool Time::evaluate(int ply)
 
     if (m_moves && getTimeMode() == TimeControl::TimeLimit)
         setCyclicLimits(ply);
-    else if (m_increment && getTimeMode() == TimeControl::TimeLimit)
+    else if (m_increment && getTimeMode() == TimeControl::TimeLimit) {
+
+        //
+        //  For the test only: plan as if the game had started with 30 minutes
+        //
+
+        if (m_gameScale <= 0)
+            m_clockScale = 1800000.0 / std::max(1U, m_remainingTime);
+
+        m_remainingTime = static_cast<U32>(std::min(m_remainingTime * m_clockScale + 0.5, double(UINT32_MAX)));
+        m_increment     = static_cast<U32>(std::min(m_increment * m_clockScale + 0.5, double(UINT32_MAX)));
+
         setIncrementLimits(ply);
+
+        m_softLimit = static_cast<U32>(m_softLimit / m_clockScale + 0.5);
+        m_hardLimit = static_cast<U32>(m_hardLimit / m_clockScale + 0.5);
+    }
     else {
         m_hardLimit = m_remainingTime / 13;
         m_softLimit = m_hardLimit / 6;
@@ -195,14 +216,14 @@ void Time::setIncrementLimits(int ply) {
         //
 
         if (clock > 250.0 * m_increment)
-            m_gameScale = std::min(m_gameScale, 1.0);
+            m_gameScale = std::min(m_gameScale, ceiling ? ceiling / 100.0 : 1.0);
     }
 
     //
-    //  The share of a move grows with the ply
+    //  The share of a move grows with the ply, and with a ceiling also with the clock up to a minute
     //
 
-    const double logClock = std::log10(std::max(1.0, clock) / 1000);
+    const double logClock = std::log10(std::clamp(clock, 1.0, ceiling ? 60000.0 : 1e9) / 1000);
     const double growth   = std::min(0.0038279 + 0.00041055 * logClock, 0.004905);
     const double share    = std::min(0.010744 + std::pow(ply + 6.88818, 0.46338) * growth, 0.2745 * clock / timeLeft);
     const double room     = std::min(std::max(3.3744 + 3.0608 * logClock, 3.1441) + ply / 12.352, 7.532);
