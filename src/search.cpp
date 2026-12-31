@@ -1562,13 +1562,11 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
 
     Move prevBest{};
     int  bestMoveStability = 0;
-    int  lateIterations    = 0;
-    auto deepen            = true;
 
     auto timeFactor = m_timeFactor;
     timeFactor.start();
 
-    for (m_depth = depth; m_depth < maxDepth; m_depth += deepen) {
+    for (m_depth = depth; m_depth < maxDepth; ++m_depth) {
 
         //
         //  Make a search
@@ -1685,12 +1683,6 @@ uint64_t Search::startSearch(Time time, int depth, bool ponderSearch, bool bench
             m_flags |= TERMINATED_BY_LIMIT;
             break;
         }
-
-        //
-        //  Past 62% of the time only every fourth iteration goes deeper
-        //
-
-        deepen = !dynamic || dt <= softLimit * 631 / 1024 || ++lateIterations % 4 == 0;
     }
 
     //
