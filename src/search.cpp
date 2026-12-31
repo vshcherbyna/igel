@@ -588,6 +588,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     MoveEval::sortMoves(this, mvlist, hashMove, ply, historyThreats);
 
     auto mvSize = mvlist.Size();
+    const auto * pawnHistory = depth >= 3 ? m_pawnHistory[pawnHistoryIndex(m_position.pawnHash())] : nullptr;
 
     MoveList quietMoves;
     History::LegalQuietMask legalQuiets;
@@ -752,7 +753,9 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
 
                 if (quietMove) {
                     reduction -= 542 * (mv == m_killerMoves[ply][0] || mv == m_killerMoves[ply][1]);
+                    const int pawnScore = pawnHistory[mv.Piece()][mv.To()];
                     reduction -= std::clamp((history.history + history.cmhistory * 898 / 1024 + history.fmhistory * 881 / 1024) * 547 / 5000, -1069, 1069);
+                    reduction += pawnScore > 0 ? -384 : pawnScore < 0 ? 192 : 0;
 
                     if (!inCheck && !isDecisiveScore(alpha))
                         reduction += std::clamp(alpha - staticEval, -85, 97) * 1119 / 256;
