@@ -343,7 +343,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
     //
 
 #if defined (SYZYGY_SUPPORT)
-    if (!rootNode && TB_LARGEST && depth >= 2 && !m_position.Fifty() && !m_position.Castlings()) {
+    if (!rootNode && !skipMove && TB_LARGEST && depth >= 2 && !m_position.Fifty() && !m_position.Castlings()) {
         auto pieces = countBits(m_position.BitsAll());
 
         if ((pieces < TB_LARGEST) || (pieces == TB_LARGEST && depth >= m_syzygyDepth)) {
@@ -462,21 +462,21 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
         //   razoring
         //
 
-        if (depth <= 2 && staticEval + 142 < alpha)
+        if (!skipMove && depth <= 2 && staticEval + 142 < alpha)
             return qSearch(alpha, beta, ply, 0);
 
         //
         //  static null move pruning
         //
 
-        if (depth <= 8 && bestScore - 57 * depth + 51 * improving >= beta)
+        if (!skipMove && depth <= 8 && bestScore - 57 * depth + 51 * improving >= beta)
             return bestScore;
 
         //
         //   null move
         //
 
-        if (!isNull && depth >= 4 && ply >= m_nmpMinPly && bestScore >= beta && (!(ttHit && hEntry.type == HASH_BETA && isValidScore(ttScore)) || ttScore >= beta) && m_position.NonPawnMaterial()) {
+        if (!skipMove && !isNull && depth >= 4 && ply >= m_nmpMinPly && bestScore >= beta && (!(ttHit && hEntry.type == HASH_BETA && isValidScore(ttScore)) || ttScore >= beta) && m_position.NonPawnMaterial()) {
             int R = (3759 + 124 * depth) / 768 + std::min(4, (bestScore - beta) / 116);
 
             const auto savedMove  = m_moveStack[ply];
@@ -499,7 +499,7 @@ EVAL Search::abSearch(EVAL alpha, EVAL beta, int depth, int ply, bool isNull, bo
                     return isCheckMateScore(nullScore) ? beta : nullScore;
 
                 m_nmpMinPly = ply + 3 * (depth - R) / 4;
-                const EVAL verifiedScore = abSearch(beta - 1, beta, depth - R, ply, false, false, false, skipMove);
+                const EVAL verifiedScore = abSearch(beta - 1, beta, depth - R, ply, false, false, false);
                 m_nmpMinPly = 0;
 
                 if (verifiedScore >= beta)
