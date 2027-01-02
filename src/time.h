@@ -78,6 +78,7 @@ private:
     bool m_onPv;
     EVAL m_prevScore;
     double m_gameScale;
+    bool m_smallIncrement;
     double m_overhead;
     double m_clockLeft;
     int m_ply;

@@ -48,7 +48,7 @@ static double timeScale(double time) {
     return 0.3297 * std::log10(time) - 0.3729;
 }
 
-Time::Time() : m_gameScale(0), m_overhead(6), m_clockLeft(0), m_ply(0)
+Time::Time() : m_gameScale(0), m_smallIncrement(false), m_overhead(6), m_clockLeft(0), m_ply(0)
 {
     reset();
 }
@@ -188,13 +188,14 @@ void Time::setIncrementLimits(int ply) {
     const double timeLeft = std::max(1.0, clock + m_increment * (moves - 1.0) - 6.0 * (moves + 2));
 
     if (m_gameScale <= 0) {
-        m_gameScale = timeScale(timeLeft);
+        m_gameScale      = timeScale(timeLeft);
+        m_smallIncrement = clock > 250.0 * m_increment;
 
         //
         //  Spend less if the increment is small
         //
 
-        if (clock > 250.0 * m_increment)
+        if (m_smallIncrement)
             m_gameScale = std::min(m_gameScale, 1.0);
     }
 
@@ -205,8 +206,21 @@ void Time::setIncrementLimits(int ply) {
     const double logClock = std::log10(std::max(1.0, clock) / 1000);
     const double growth   = std::min(0.0038279 + 0.00041055 * logClock, 0.004905);
     const double share    = std::min(0.010744 + std::pow(ply + 6.88818, 0.46338) * growth, 0.2745 * clock / timeLeft);
-    const double room     = std::min(std::max(3.3744 + 3.0608 * logClock, 3.1441) + ply / 12.352, 7.532);
-    const double soft     = std::max(1.0, std::min(share * std::max(m_gameScale, 0.1) * timeLeft, 0.65 * clock));
+    const double scale    = std::max(m_gameScale, 0.1);
+    const double soft     = std::max(1.0, std::min(share * scale * timeLeft, 0.65 * clock));
+
+    //
+    //  In a fast game a move may overrun its share by less at first and by more later
+    //
+
+    double room = 7.532 * std::pow(std::min(scale, 1.0), 10.41 - 2.812 * std::log(ply + 6.88818));
+
+    //
+    //  A move takes at most four times its share if the increment is small
+    //
+
+    if (m_smallIncrement)
+        room = std::min(room, 4.0);
 
     m_dynamic   = true;
     m_softLimit = static_cast<U32>(soft + 0.5);
