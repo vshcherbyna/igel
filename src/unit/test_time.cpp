@@ -30,7 +30,7 @@ TEST(TimeManagement, IncrementGame) {
     ASSERT_TRUE(time.parseTime({"go", "wtime", "10000", "btime", "1000", "winc", "100"}, true, 16));
     EXPECT_TRUE(time.isDynamic());
     EXPECT_EQ(408u, time.getSoftLimit());
-    EXPECT_EQ(3072u, time.getHardLimit());
+    EXPECT_EQ(3053u, time.getHardLimit());
 
     // Score drops act through TimeFactor
     time.adjust(100, 7);
@@ -42,11 +42,11 @@ TEST(TimeManagement, IncrementGame) {
     EXPECT_EQ(3349u, time.getSoftLimit());
     EXPECT_EQ(25225u, time.getHardLimit());
 
-    // The scale has a ceiling if the increment is small
+    // The scale and the hard limit have a lower ceiling if the increment is small
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "1800000", "winc", "3000"}, true, 16));
     EXPECT_EQ(61361u, time.getSoftLimit());
-    EXPECT_EQ(462172u, time.getHardLimit());
+    EXPECT_EQ(245445u, time.getHardLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "1800000", "winc", "18000"}, true, 16));
@@ -57,10 +57,39 @@ TEST(TimeManagement, IncrementGame) {
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "750100", "winc", "3000"}, true, 16));
     EXPECT_EQ(44649u, time.getSoftLimit());
+    EXPECT_EQ(336298u, time.getHardLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "750101", "winc", "3000"}, true, 16));
     EXPECT_EQ(28112u, time.getSoftLimit());
+    EXPECT_EQ(112449u, time.getHardLimit());
+}
+
+TEST(TimeManagement, HardLimitOfAFastGame) {
+    struct Case { const char * clock; const char * increment; int ply; U32 softLimit; U32 hardLimit; };
+
+    const Case cases[] = {
+        {"1000", "10", 16, 18, 62},
+        {"1000", "10", 24, 19, 100},
+        {"700", "10", 40, 13, 122},
+        {"300", "10", 90, 3, 140},
+        {"60", "1", 16, 1, 1},
+        {"3000", "30", 16, 90, 490},
+        {"10000", "100", 16, 408, 3053},
+        {"10000", "100", 0, 299, 2207},
+        {"60000", "600", 16, 3306, 24903},
+
+        // The limit of a small increment
+        {"3000", "5", 0, 45, 89},
+        {"3000", "5", 60, 84, 338}
+    };
+
+    for (const auto & [clock, increment, ply, softLimit, hardLimit] : cases) {
+        Time time;
+        ASSERT_TRUE(time.parseTime({"go", "wtime", clock, "winc", increment}, true, ply));
+        EXPECT_EQ(softLimit, time.getSoftLimit()) << clock << " + " << increment << ", ply " << ply;
+        EXPECT_EQ(hardLimit, time.getHardLimit()) << clock << " + " << increment << ", ply " << ply;
+    }
 }
 
 TEST(TimeManagement, MovesToGo) {
@@ -207,7 +236,7 @@ TEST(TimeManagement, IncrementsAfterMovesToGo) {
     // These moves cost nothing, but the limits are those of a game with an increment
     ASSERT_TRUE(time.parseTime({"go", "wtime", "1000", "winc", "10"}, true, 96));
     EXPECT_EQ(28u, time.getSoftLimit());
-    EXPECT_EQ(213u, time.getHardLimit());
+    EXPECT_EQ(652u, time.getHardLimit());
 }
 
 TEST(TimeManagement, EveryMoveToGoGetsItsPart) {
@@ -239,15 +268,17 @@ TEST(TimeManagement, FirstClockOfAGameSetsItsScale) {
     ASSERT_TRUE(time.parseTime({"go", "wtime", "2000", "winc", "100"}, true, 80));
     EXPECT_EQ(259u, time.getSoftLimit());
 
-    // A long game keeps its ceiling, a game that starts here has none
+    // A long game keeps its ceilings, a game that starts here has the higher ones
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "1800000", "winc", "3000"}, true, 16));
     ASSERT_TRUE(time.parseTime({"go", "wtime", "180000", "winc", "3000"}, true, 52));
     EXPECT_EQ(13392u, time.getSoftLimit());
+    EXPECT_EQ(53568u, time.getHardLimit());
 
     time.onNewGame();
     ASSERT_TRUE(time.parseTime({"go", "wtime", "180000", "winc", "3000"}, true, 52));
     EXPECT_EQ(19299u, time.getSoftLimit());
+    EXPECT_EQ(131447u, time.getHardLimit());
 }
 
 TEST(TimeManagement, OtherLimitsLeaveTheScaleAlone) {
